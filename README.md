@@ -68,4 +68,6 @@ BASE=http://localhost:3000 npm run e2e                     # browser E2E (needs 
 
 ## Deploy (Render)
 
-Docker web service from this repo (the `Dockerfile` installs FFmpeg) + a Render PostgreSQL database. Set `DATABASE_URL` (internal URL) and `JWT_SECRET`.
+`render.yaml` is a Render Blueprint: a free Docker web service (the `Dockerfile` installs FFmpeg) wired to a free Render PostgreSQL via `fromDatabase` (`DATABASE_URL`) with an auto-generated `JWT_SECRET`. On Render the per-user quota is set to 500 MB and the per-file limit to 200 MB because the free database is 1 GB.
+
+Live: https://myspace-studio.onrender.com

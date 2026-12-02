@@ -162,10 +162,14 @@ try {
     p2.on('pageerror', (e) => errors.push(`anon pageerror: ${e.message}`));
     await p2.goto(shareUrl);
     await p2.waitForSelector('text=fractal.png');
+    await p2.waitForFunction(() => [...document.images].some((i) => i.complete && i.naturalWidth > 0 && i.naturalWidth >= 200), null, { timeout: 15000 });
+    await p2.waitForTimeout(700);
     await shot('09-public-share-mobile', p2);
     await p2.goto(`${BASE}/u/${username}`);
     await p2.waitForSelector('text=مستخدم الاختبار');
     await p2.waitForSelector('text=fractal.png');
+    await p2.waitForFunction(() => [...document.images].some((i) => i.complete && i.naturalWidth > 0 && !i.src.includes('logo')), null, { timeout: 15000 });
+    await p2.waitForTimeout(700);
     await shot('10-public-profile-mobile', p2);
     const r = await p2.request.get(`${BASE}/api/library`);
     if (r.status() !== 401) throw new Error('anonymous user can read library!');

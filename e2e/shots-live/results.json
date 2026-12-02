@@ -1,0 +1,91 @@
+{
+  "base": "https://myspace-studio.onrender.com",
+  "results": [
+    [
+      "✔",
+      "landing renders (Arabic RTL default)",
+      1884
+    ],
+    [
+      "✔",
+      "sign up",
+      1572
+    ],
+    [
+      "✔",
+      "upload 5 files (image, video, audio, gif, text)",
+      6120
+    ],
+    [
+      "✔",
+      "create folder and move a file into it",
+      665
+    ],
+    [
+      "✔",
+      "image viewer zoom & rotate",
+      876
+    ],
+    [
+      "✔",
+      "video quality modal shows only ≤720p and converts to 360p",
+      10884
+    ],
+    [
+      "✔",
+      "export image to WEBP and audio to FLAC",
+      5881
+    ],
+    [
+      "✔",
+      "download exported file to device (real bytes)",
+      238
+    ],
+    [
+      "✔",
+      "multi-select → ZIP download",
+      1557
+    ],
+    [
+      "✔",
+      "create share link",
+      2531
+    ],
+    [
+      "✔",
+      "public share page + public profile (logged-out visitor)",
+      3097
+    ],
+    [
+      "✔",
+      "audio player bar",
+      1710
+    ],
+    [
+      "✔",
+      "dashboard chart + English LTR + light theme",
+      3654
+    ],
+    [
+      "✔",
+      "trash → restore, persistence after logout/login",
+      4546
+    ],
+    [
+      "✔",
+      "mobile layout of files page",
+      1363
+    ],
+    [
+      "✔",
+      "settings page and pages render",
+      3868
+    ],
+    [
+      "✔",
+      "delete account removes access",
+      1302
+    ]
+  ],
+  "errors": []
+}
