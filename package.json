@@ -1,0 +1,16 @@
+{
+  "name": "myspace-studio",
+  "private": true,
+  "version": "1.0.0",
+  "description": "MYSPACE STUDIO — personal cloud storage + media studio (Express + PostgreSQL + FFmpeg + React)",
+  "scripts": {
+    "install:all": "npm ci --prefix server && npm ci --prefix client",
+    "build": "npm run build --prefix client && npm run build --prefix server",
+    "start": "cd server && node dist/index.js",
+    "dev:server": "npm run dev --prefix server",
+    "dev:client": "npm run dev --prefix client",
+    "test": "npm test --prefix server",
+    "e2e": "cd e2e && node ui.e2e.mjs"
+  },
+  "engines": { "node": ">=22" }
+}
