@@ -1,0 +1,35 @@
+databases:
+  - name: myspace-studio-db
+    plan: free
+    region: frankfurt
+    postgresMajorVersion: "17"
+    databaseName: myspace_studio_db
+    user: myspace_studio_db_user
+    ipAllowList: []
+
+services:
+  - type: web
+    name: myspace-studio
+    runtime: docker
+    plan: free
+    region: frankfurt
+    branch: main
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: myspace-studio-db
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: STORAGE_QUOTA_BYTES
+        value: "524288000"
+      - key: MAX_UPLOAD_BYTES
+        value: "209715200"
+      - key: CACHE_MAX_BYTES
+        value: "268435456"
+      - key: JOB_CONCURRENCY
+        value: "1"
