@@ -18,6 +18,21 @@ async function main() {
   } else {
     console.warn('[db] DATABASE_URL is not set — API calls that need the database will return 503');
   }
+  if (config.s3.enabled) {
+    const endpoint = config.s3.endpoint.replace(/^https?:\/\//, '');
+    console.log(`[storage] S3-compatible object storage enabled (bucket=${config.s3.bucket}, endpoint=${endpoint}, region=${config.s3.region})`);
+    console.log(`[storage] per-user quota ${Math.round(config.defaultQuotaBytes / 1073741824)} GB, max file ${Math.round(config.maxUploadBytes / 1048576)} MB`);
+    try {
+      const { createConfiguredS3Store } = await import('./lib/s3.js');
+      const store = createConfiguredS3Store(config.s3);
+      await store?.ping();
+      console.log('[storage] S3/R2 bucket reachable');
+    } catch (e) {
+      console.error('[storage] S3/R2 HeadBucket failed — uploads to object storage will error until credentials/bucket are fixed:', (e as Error).message);
+    }
+  } else {
+    console.log('[storage] PostgreSQL bytea backend (set S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY to use R2/B2/S3)');
+  }
   const app = createApp();
   const server = app.listen(config.port, () => console.log(`MYSPACE STUDIO listening on :${config.port}`));
   server.requestTimeout = 0; // long uploads/downloads

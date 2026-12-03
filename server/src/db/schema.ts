@@ -40,6 +40,7 @@ create table if not exists blobs (
   sha256 text,
   kind text not null default 'file',
   complete boolean not null default false,
+  backend text not null default 'pg' check (backend in ('pg','s3')),
   created_at timestamptz not null default now()
 );
 create index if not exists blobs_owner_idx on blobs(owner_id);

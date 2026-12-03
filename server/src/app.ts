@@ -46,6 +46,7 @@ export function createApp() {
   app.get('/api/health', (_req, res) => res.json({ ok: true, time: new Date().toISOString() }));
   app.get('/api/config', (_req, res) => res.json({
     name: 'MYSPACE STUDIO', maxUploadBytes: config.maxUploadBytes, chunkSize: config.uploadChunkBytes, defaultQuotaBytes: config.defaultQuotaBytes,
+    storage: config.s3.enabled ? 's3' : 'postgres',
   }));
 
   app.use('/api', publicRouter);

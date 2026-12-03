@@ -1,6 +1,8 @@
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { resolveDefaultQuotaBytes, resolveMaxUploadBytes, s3EnabledFrom, GB, MB } from './lib/limits.js';
+export { resolveDefaultQuotaBytes, resolveMaxUploadBytes, s3EnabledFrom, GB, MB, LEGACY_PG_QUOTA_BYTES, LEGACY_PG_MAX_FILE_BYTES } from './lib/limits.js';
 
 const num = (v: string | undefined, d: number) => {
   const n = Number(v);
@@ -21,12 +23,12 @@ export const config = {
   databaseUrl: process.env.DATABASE_URL || '',
   jwtSecret,
   jwtTtlSeconds: num(process.env.JWT_TTL_SECONDS, 60 * 60 * 24 * 30),
-  defaultQuotaBytes: num(process.env.STORAGE_QUOTA_BYTES, 1024 * 1024 * 1024),
-  maxUploadBytes: num(process.env.MAX_UPLOAD_BYTES, 500 * 1024 * 1024),
-  uploadChunkBytes: num(process.env.UPLOAD_CHUNK_BYTES, 4 * 1024 * 1024),
-  blobChunkBytes: num(process.env.BLOB_CHUNK_BYTES, 1024 * 1024),
+  defaultQuotaBytes: resolveDefaultQuotaBytes(),
+  maxUploadBytes: resolveMaxUploadBytes(),
+  uploadChunkBytes: num(process.env.UPLOAD_CHUNK_BYTES, 4 * MB),
+  blobChunkBytes: num(process.env.BLOB_CHUNK_BYTES, 1 * MB),
   cacheDir: process.env.CACHE_DIR || path.join(os.tmpdir(), 'myspace-cache'),
-  cacheMaxBytes: num(process.env.CACHE_MAX_BYTES, 2 * 1024 * 1024 * 1024),
+  cacheMaxBytes: num(process.env.CACHE_MAX_BYTES, 2 * GB),
   tmpDir: process.env.WORK_DIR || path.join(os.tmpdir(), 'myspace-work'),
   jobConcurrency: num(process.env.JOB_CONCURRENCY, 1),
   publicUrl: (process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || '').replace(/\/$/, ''),
@@ -38,4 +40,12 @@ export const config = {
     from: process.env.SMTP_FROM || '',
   },
   clientDist: process.env.CLIENT_DIST || path.resolve(process.cwd(), '../client/dist'),
+  s3: {
+    enabled: s3EnabledFrom(),
+    endpoint: (process.env.S3_ENDPOINT || '').replace(/\/$/, ''),
+    accessKeyId: process.env.S3_ACCESS_KEY_ID || '',
+    secretAccessKey: process.env.S3_SECRET_ACCESS_KEY || '',
+    bucket: process.env.S3_BUCKET || '',
+    region: process.env.S3_REGION || 'auto',
+  },
 };

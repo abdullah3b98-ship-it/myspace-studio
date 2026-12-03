@@ -1,14 +1,14 @@
-import fs from 'node:fs';
 import type { Request, Response } from 'express';
 import { storage } from './storage.js';
 import { contentDisposition } from './http.js';
 import { isUnsafeInline } from './categorize.js';
 
-/** Stream a stored blob with HTTP Range support (video/audio seeking). */
+/** Stream a stored blob with HTTP Range support (video/audio seeking).
+ *  S3-backed blobs are streamed directly from the bucket (Range forwarded);
+ *  Postgres-backed blobs are served from the local cache. */
 export async function sendBlob(req: Request, res: Response, o: { blobId: string; name: string; mime: string; download?: boolean; cache?: 'private' | 'public' }) {
-  const p = await storage.localPath(o.blobId);
-  const st = await fs.promises.stat(p);
-  const size = st.size;
+  const info = await storage.meta(o.blobId);
+  const size = info.size;
   const unsafe = isUnsafeInline(o.mime);
   const download = o.download || unsafe;
   res.setHeader('Content-Type', unsafe ? 'application/octet-stream' : o.mime || 'application/octet-stream');
@@ -34,10 +34,14 @@ export async function sendBlob(req: Request, res: Response, o: { blobId: string;
     res.setHeader('Content-Range', `bytes ${start}-${end}/${size}`);
     res.setHeader('Content-Length', String(end - start + 1));
     if (req.method === 'HEAD') { res.end(); return; }
-    fs.createReadStream(p, { start, end }).on('error', () => res.destroy()).pipe(res);
+    const { stream } = await storage.openRead(o.blobId, { start, end });
+    stream.on('error', () => res.destroy());
+    stream.pipe(res);
     return;
   }
   res.setHeader('Content-Length', String(size));
   if (req.method === 'HEAD') { res.end(); return; }
-  fs.createReadStream(p).on('error', () => res.destroy()).pipe(res);
+  const { stream } = await storage.openRead(o.blobId);
+  stream.on('error', () => res.destroy());
+  stream.pipe(res);
 }
