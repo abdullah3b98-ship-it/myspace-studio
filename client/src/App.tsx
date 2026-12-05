@@ -22,6 +22,18 @@ import { DownloadsPage } from './pages/Downloads';
 import { SettingsPage } from './pages/Settings';
 import { PublicProfile, PublicShare, PublicAlbum } from './pages/Public';
 import { NotFound } from './pages/NotFound';
+import { lazy, Suspense } from 'react';
+import { IdeasPage } from './pages/Ideas';
+import { StudioHome } from './studio/StudioHome';
+
+// Studio editors are code-split: they're heavy and not needed for the file manager.
+const ImageStudio = lazy(() => import('./studio/ImageStudio').then((m) => ({ default: m.ImageStudio })));
+const VideoStudio = lazy(() => import('./studio/VideoStudio').then((m) => ({ default: m.VideoStudio })));
+const DocsPage = lazy(() => import('./studio/Docs').then((m) => ({ default: m.DocsPage })));
+const DocEditor = lazy(() => import('./studio/Docs').then((m) => ({ default: m.DocEditor })));
+const SlidesPage = lazy(() => import('./studio/Slides').then((m) => ({ default: m.SlidesPage })));
+const SlidesEditor = lazy(() => import('./studio/Slides').then((m) => ({ default: m.SlidesEditor })));
+const Lazy = ({ children }: { children: ReactNode }) => <Suspense fallback={<div className="py-20 flex justify-center"><Spinner className="size-8" /></div>}>{children}</Suspense>;
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
@@ -67,6 +79,14 @@ export default function App() {
                               <Route path="/downloads" element={<DownloadsPage />} />
                               <Route path="/trash" element={<TrashPage />} />
                               <Route path="/settings" element={<SettingsPage />} />
+                              <Route path="/ideas" element={<IdeasPage />} />
+                              <Route path="/studio" element={<StudioHome />} />
+                              <Route path="/studio/image" element={<Lazy><ImageStudio /></Lazy>} />
+                              <Route path="/studio/video" element={<Lazy><VideoStudio /></Lazy>} />
+                              <Route path="/studio/docs" element={<Lazy><DocsPage /></Lazy>} />
+                              <Route path="/studio/docs/:id" element={<Lazy><DocEditor /></Lazy>} />
+                              <Route path="/studio/slides" element={<Lazy><SlidesPage /></Lazy>} />
+                              <Route path="/studio/slides/:id" element={<Lazy><SlidesEditor /></Lazy>} />
                             </Route>
                             <Route path="*" element={<NotFound />} />
                           </Routes>
