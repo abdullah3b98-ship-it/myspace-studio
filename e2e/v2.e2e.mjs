@@ -42,8 +42,10 @@ const fileByName = async (n) => (await lib()).files.find((f) => f.name === n);
 const waitJob = async (pred, ms = 240000) => {
   const t0 = Date.now();
   for (;;) {
-    const { jobs } = await (await page.request.get(`${BASE}/api/jobs`)).json();
-    const j = jobs.find(pred);
+    const jr = await page.request.get(`${BASE}/api/jobs`).catch(() => null);
+    const body = jr && jr.ok() ? await jr.json().catch(() => null) : null;
+    if (!body) { if (Date.now() - t0 > ms) throw new Error('job poll: server unavailable'); await page.waitForTimeout(3000); continue; }
+    const j = body.jobs.find(pred);
     if (j?.status === 'completed') return j;
     if (j?.status === 'failed') throw new Error(`job failed: ${j.error_message}`);
     if (Date.now() - t0 > ms) throw new Error(`job timeout (${j?.status} ${j?.progress}%)`);

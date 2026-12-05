@@ -20,10 +20,32 @@ export interface ProbeResult {
 
 export class AbortError extends Error { constructor() { super('Canceled'); this.name = 'AbortError'; } }
 
+/**
+ * FFmpeg sizes its thread pools (and the frame buffers that go with them) from the host's CPU count,
+ * which on shared hosts is far more than the container's memory can feed — a 720p render peaked at
+ * ~600 MB on 8 cores. Cap decoder, encoder and filter threads so jobs fit a 512 MB instance.
+ */
+export const FFMPEG_THREADS = Math.max(1, Math.min(16, Math.floor(Number(process.env.FFMPEG_THREADS) || 2)));
+export function withThreadLimits(args: string[], threads = FFMPEG_THREADS): string[] {
+  if (args.includes('-threads') || args.length < 2) return args;
+  const out = ['-filter_threads', '1', '-filter_complex_threads', '1'];
+  const last = args.length - 1;
+  const lean = args.includes('libx264') && !args.includes('-x264-params');
+  args.forEach((a, i) => {
+    if (a === '-i' || i === last) {
+      out.push('-threads', String(threads));
+      // x264 look-ahead and reference frames dominate encoder memory; keep them small.
+      if (i === last && lean) out.push('-x264-params', 'rc-lookahead=8:sync-lookahead=0:ref=2:bframes=2');
+    }
+    out.push(a);
+  });
+  return out;
+}
+
 export function run(cmd: string, args: string[], opts: { signal?: AbortSignal; onStdout?: (s: string) => void } = {}) {
   return new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
     if (opts.signal?.aborted) return reject(new AbortError());
-    const p = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    const p = spawn(cmd, cmd === FFMPEG ? withThreadLimits(args) : args, { stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '', stderr = '';
     const onAbort = () => { p.kill('SIGKILL'); };
     opts.signal?.addEventListener('abort', onAbort, { once: true });

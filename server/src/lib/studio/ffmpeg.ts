@@ -265,6 +265,8 @@ export interface SlideRenderInput {
 
 const XFADE: Record<string, string> = { fade: 'fade', slide: 'slideleft', zoom: 'zoomin' };
 export const TRANSITION_SEC = 0.6;
+// Closed GOPs, no B-frames: segments can be cut and joined on keyframes without re-encoding.
+const X264_SEG = 'rc-lookahead=8:sync-lookahead=0:ref=2:bframes=0';
 
 /** Effective clip length & total playing time of a media element (Infinity when looping forever). */
 export function mediaTiming(el: { startTimeSec?: number; endTimeSec?: number | null; srcDuration: number | null; repeatMode?: any; repeatCount?: number; loop?: boolean; playbackTrigger?: string; delaySec?: number }) {
@@ -293,9 +295,13 @@ export async function renderSlidesVideo(slides: SlideRenderInput[], workDir: str
   const S = OH / SLIDE_H; // slide px → output px
   const fps = opts.fps ?? 30;
   const durations = slides.map(slideDuration);
-  const totalWork = durations.reduce((a, b) => a + b, 0) * 2;
+  const totalWork = durations.reduce((a, b) => a + b, 0) * 1.12;
   let done = 0;
   const report = (p: number) => onProgress?.(Math.min(99, Math.floor(p)));
+  const slideTd = (i: number) => {
+    const tr = slides[i]?.transition;
+    return i > 0 && i < slides.length && tr && tr !== 'none' && XFADE[tr] ? Math.min(TRANSITION_SEC, durations[i - 1] / 2, durations[i] / 2) : 0;
+  };
 
   // 1) cut every clip to its [start,end] window and size it for the slide (cached per element).
   const segFiles: string[] = [];
@@ -357,8 +363,11 @@ export async function renderSlidesVideo(slides: SlideRenderInput[], workDir: str
     if (audios.length) f.push(`${audios.join('')}amix=inputs=${audios.length}:duration=longest:dropout_transition=0,volume=${audios.length},aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad=whole_dur=${D.toFixed(3)},atrim=duration=${D.toFixed(3)}[aout]`);
     else f.push(`anullsrc=r=48000:cl=stereo,atrim=duration=${D.toFixed(3)}[aout]`);
     const seg = path.join(workDir, `seg-${si}.mp4`);
+    const cuts = [slideTd(si), D - slideTd(si + 1)].filter((t) => t > 0 && t < D).map((t) => (Math.round(t * fps) / fps).toFixed(4));
     args.push('-filter_complex', f.join(';'), '-map', '[vout]', '-map', '[aout]', '-t', D.toFixed(3),
-      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', '-r', String(fps), '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', seg);
+      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '19', '-pix_fmt', 'yuv420p', '-r', String(fps), '-x264-params', X264_SEG,
+      ...(cuts.length ? ['-force_key_frames', cuts.join(',')] : []),
+      '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', seg);
     const before = done;
     await run(FFMPEG, args, { signal, onStdout: progressParser(D, (p) => report(((before + (p / 100) * D) / totalWork) * 100)) });
     done += D;
@@ -366,28 +375,56 @@ export async function renderSlidesVideo(slides: SlideRenderInput[], workDir: str
     segFiles.push(seg);
   }
 
-  // 3) join segments with transitions (xfade / acrossfade) or plain concat.
-  const final = ['-hide_banner', '-y', '-nostats', '-progress', 'pipe:1'];
-  for (const s of segFiles) final.push('-i', s);
-  const f: string[] = [];
-  let v = '[0:v]', a = '[0:a]', len = durations[0];
-  for (let i = 1; i < segFiles.length; i++) {
+  // 3) join segments. Memory stays flat no matter how many slides there are:
+  //    - a transition is rendered as its own short clip (xfade of the previous tail + this head),
+  //    - the slide "bodies" are stream-copied out of the segments (keyframes were forced at the cut points),
+  //    - video is joined with the concat demuxer (copy), audio is mixed in a separate audio-only pass.
+  const n = segFiles.length;
+  const td: number[] = new Array(n).fill(0); // transition length INTO slide i
+  for (let i = 1; i < n; i++) {
     const tr = slides[i].transition;
-    const td = Math.min(TRANSITION_SEC, durations[i - 1] / 2, durations[i] / 2);
-    if (tr && tr !== 'none' && XFADE[tr]) {
-      f.push(`${v}[${i}:v]xfade=transition=${XFADE[tr]}:duration=${td.toFixed(3)}:offset=${(len - td).toFixed(3)}[xv${i}]`);
-      f.push(`${a}[${i}:a]acrossfade=d=${td.toFixed(3)}[xa${i}]`);
-      len = len + durations[i] - td;
-    } else {
-      f.push(`${v}${a}[${i}:v][${i}:a]concat=n=2:v=1:a=1[xv${i}][xa${i}]`);
-      len += durations[i];
-    }
-    v = `[xv${i}]`; a = `[xa${i}]`;
+    if (tr && tr !== 'none' && XFADE[tr]) td[i] = Math.min(TRANSITION_SEC, durations[i - 1] / 2, durations[i] / 2);
   }
-  if (f.length) final.push('-filter_complex', f.join(';'), '-map', v, '-map', a);
-  else final.push('-map', '0:v', '-map', '0:a');
-  final.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', '-f', 'mp4', output);
-  await run(FFMPEG, final, { signal, onStdout: progressParser(len, (p) => report(50 + p / 2)) });
+  const pieces: string[] = [];
+  let len = 0;
+  for (let i = 0; i < n; i++) {
+    const head = td[i], tail = i + 1 < n ? td[i + 1] : 0;
+    if (head > 0) {
+      const tf = path.join(workDir, `trans-${i}.mkv`);
+      const prevStart = Math.max(0, durations[i - 1] - head);
+      await run(FFMPEG, ['-hide_banner', '-y', '-nostats', '-ss', prevStart.toFixed(3), '-t', head.toFixed(3), '-i', segFiles[i - 1], '-t', head.toFixed(3), '-i', segFiles[i],
+        '-filter_complex', `[0:v][1:v]xfade=transition=${XFADE[slides[i].transition]}:duration=${head.toFixed(3)}:offset=0,format=yuv420p[v]`, '-map', '[v]', '-an',
+        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '19', '-pix_fmt', 'yuv420p', '-r', String(fps), '-x264-params', X264_SEG, tf], { signal });
+      pieces.push(tf); len += head;
+    }
+    const bodyLen = durations[i] - head - tail;
+    if (bodyLen > 0.02) {
+      const bf = path.join(workDir, `body-${i}.mkv`);
+      await run(FFMPEG, ['-hide_banner', '-y', '-ss', head.toFixed(3), '-t', bodyLen.toFixed(3), '-i', segFiles[i], '-map', '0:v:0', '-an', '-c:v', 'copy', bf], { signal });
+      pieces.push(bf); len += bodyLen;
+    }
+    report(88 + ((i + 1) / n) * 6);
+  }
+  const list = path.join(workDir, 'pieces.txt');
+  await fsp.writeFile(list, pieces.map((f) => `file '${path.basename(f).replace(/'/g, '')}'`).join('\n'));
+  const videoOnly = path.join(workDir, 'joined.mkv');
+  await run(FFMPEG, ['-hide_banner', '-y', '-f', 'concat', '-safe', '0', '-i', list, '-map', '0:v:0', '-an', '-c:v', 'copy', videoOnly], { signal });
+
+  const audio = path.join(workDir, 'joined.m4a');
+  const aargs = ['-hide_banner', '-y'];
+  for (const sf of segFiles) aargs.push('-i', sf);
+  const af: string[] = [];
+  let a = '[0:a]';
+  for (let i = 1; i < n; i++) {
+    af.push(td[i] > 0 ? `${a}[${i}:a]acrossfade=d=${td[i].toFixed(3)}[xa${i}]` : `${a}[${i}:a]concat=n=2:v=0:a=1[xa${i}]`);
+    a = `[xa${i}]`;
+  }
+  if (af.length) aargs.push('-filter_complex', af.join(';'), '-map', a); else aargs.push('-map', '0:a');
+  aargs.push('-vn', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', audio);
+  await run(FFMPEG, aargs, { signal });
+  report(97);
+
+  await run(FFMPEG, ['-hide_banner', '-y', '-i', videoOnly, '-i', audio, '-map', '0:v:0', '-map', '1:a:0', '-c', 'copy', '-movflags', '+faststart', '-f', 'mp4', output], { signal });
   onProgress?.(100);
   return { duration: len, width: OW, height: OH };
 }
