@@ -7,6 +7,7 @@ import { QUALITIES, convertibleQualities, estimateBytes, qualityByLabel, sourceQ
 import { enqueue } from '../lib/jobs.js';
 import { storage } from '../lib/storage.js';
 import { logActivity } from '../lib/activity.js';
+import { assertContentAccess } from '../lib/locks.js';
 
 export const mediaRouter = Router();
 mediaRouter.use(requireAuth);
@@ -14,12 +15,14 @@ mediaRouter.use(requireAuth);
 mediaRouter.get('/files/:id/content', ah(async (req, res) => {
   const f = await one('select * from files where id=$1 and user_id=$2', [uuidParam(req), uid(req)]);
   if (!f || !f.blob_id) throw new HttpError(404, 'File not found');
+  await assertContentAccess(req, uid(req), f);
   await sendBlob(req, res, { blobId: f.blob_id, name: f.name, mime: f.mime_type, download: req.query.download === '1' });
 }));
 
 mediaRouter.get('/files/:id/thumb', ah(async (req, res) => {
-  const f = await one('select thumb_blob_id, name from files where id=$1 and user_id=$2', [uuidParam(req), uid(req)]);
+  const f = await one('select id, folder_id, is_locked, lock_pin_hash, thumb_blob_id, name from files where id=$1 and user_id=$2', [uuidParam(req), uid(req)]);
   if (!f || !f.thumb_blob_id) throw new HttpError(404, 'No thumbnail');
+  await assertContentAccess(req, uid(req), f);
   await sendBlob(req, res, { blobId: f.thumb_blob_id, name: 'thumb.jpg', mime: 'image/jpeg' });
 }));
 
@@ -28,6 +31,7 @@ mediaRouter.get('/files/:id/qualities', ah(async (req, res) => {
   const f = await one('select * from files where id=$1 and user_id=$2 and not is_deleted', [uuidParam(req), uid(req)]);
   if (!f) throw new HttpError(404, 'File not found');
   if (f.category !== 'video') throw new HttpError(400, 'Not a video');
+  await assertContentAccess(req, uid(req), f);
   const renditions = await query('select * from media_renditions where file_id=$1 and user_id=$2 order by created_at desc', [f.id, uid(req)]);
   const w = f.width, h = f.height;
   const duration = Number(f.duration_seconds) || 0;
@@ -59,6 +63,7 @@ mediaRouter.post('/files/:id/renditions', ah(async (req, res) => {
   const f = await one('select * from files where id=$1 and user_id=$2 and not is_deleted', [uuidParam(req), u]);
   if (!f) throw new HttpError(404, 'File not found');
   if (f.category !== 'video' || !f.width || !f.height) throw new HttpError(400, 'This file is not a readable video');
+  await assertContentAccess(req, u, f);
   const q = qualityByLabel(String(req.body?.quality));
   if (!q) throw new HttpError(400, 'Unknown quality');
   if (!convertibleQualities(f.width, f.height).some((x) => x.label === q.label)) throw new HttpError(400, 'Quality must be lower than the source resolution (no upscaling)', 'quality_unavailable');
@@ -75,8 +80,9 @@ mediaRouter.post('/files/:id/renditions', ah(async (req, res) => {
 }));
 
 mediaRouter.get('/renditions/:id/content', ah(async (req, res) => {
-  const r = await one(`select r.*, f.name from media_renditions r join files f on f.id=r.file_id where r.id=$1 and r.user_id=$2 and r.status='completed'`, [uuidParam(req), uid(req)]);
+  const r = await one(`select r.*, f.name, f.folder_id, f.lock_pin_hash, f.is_locked from media_renditions r join files f on f.id=r.file_id where r.id=$1 and r.user_id=$2 and r.status='completed'`, [uuidParam(req), uid(req)]);
   if (!r || !r.blob_id) throw new HttpError(404, 'Rendition not found');
+  await assertContentAccess(req, uid(req), { id: r.file_id, folder_id: r.folder_id, lock_pin_hash: r.lock_pin_hash });
   await sendBlob(req, res, { blobId: r.blob_id, name: `${r.name.replace(/\.[^.]+$/, '')} (${r.quality_label}).${r.format}`, mime: `video/${r.format}`, download: req.query.download === '1' });
 }));
 

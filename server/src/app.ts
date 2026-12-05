@@ -10,6 +10,9 @@ import { authRouter } from './routes/auth.js';
 import { libraryRouter } from './routes/library.js';
 import { uploadsRouter } from './routes/uploads.js';
 import { mediaRouter } from './routes/media.js';
+import { locksRouter } from './routes/locks.js';
+import { ideasRouter } from './routes/ideas.js';
+import { studioRouter } from './routes/studio.js';
 import { jobsRouter } from './routes/jobs.js';
 import { downloadsRouter } from './routes/downloads.js';
 import { publicRouter } from './routes/public.js';
@@ -41,7 +44,9 @@ export function createApp() {
   // compress JSON/HTML only (media is already compressed and needs Range)
   app.use(compression({ filter: (req, res) => /json|html|javascript|css|svg|text/.test(String(res.getHeader('Content-Type') || '')) }));
   app.use(cookieParser());
-  app.use(express.json({ limit: '1mb' }));
+  const smallJson = express.json({ limit: '1mb' });
+  const studioJson = express.json({ limit: '10mb' });
+  app.use((req, res, next) => (req.path.startsWith('/api/studio/') ? studioJson : smallJson)(req, res, next));
 
   app.get('/api/health', (_req, res) => res.json({ ok: true, time: new Date().toISOString() }));
   app.get('/api/config', (_req, res) => res.json({
@@ -54,6 +59,9 @@ export function createApp() {
   app.use('/api', uploadsRouter);
   app.use('/api', mediaRouter);
   app.use('/api', jobsRouter);
+  app.use('/api', locksRouter);
+  app.use('/api', ideasRouter);
+  app.use('/api', studioRouter);
   app.use('/api', downloadsRouter);
   app.use('/api', libraryRouter);
 

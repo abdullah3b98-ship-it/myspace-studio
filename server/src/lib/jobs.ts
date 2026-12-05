@@ -10,6 +10,8 @@ import { writeZip } from './zip.js';
 import { filesEntries, folderEntries, albumEntries } from './collect.js';
 import { assertQuota } from './quota.js';
 import { logActivity } from './activity.js';
+import { customVideo, editVideo, renderSlidesVideo, type SlideRenderInput } from './studio/ffmpeg.js';
+import { ingestFile } from './ingest.js';
 
 const queue: string[] = [];
 const running = new Map<string, { controller: AbortController; userId: string }>();
@@ -81,8 +83,21 @@ async function runJob(jobId: string) {
     await assertQuota(job.user_id, st.size);
     const blob = await storage.putFile(job.user_id, result.file, job.job_type === 'video_quality' ? 'rendition' : 'export');
     if (controller.signal.aborted) { await storage.remove([blob.id]); throw new AbortError(); }
-    await query(`update export_jobs set status='completed', progress=100, output_name=$2, output_mime=$3, output_size_bytes=$4, output_blob_id=$5, completed_at=now() where id=$1`,
-      [jobId, result.name, result.mime, blob.size, blob.id]);
+    let savedFileId: string | null = null; let saveError: string | null = null;
+    if (job.options?.saveToFiles) {
+      // also keep a copy in My Files (studio renders)
+      try {
+        const copy = await workPath(path.extname(result.name));
+        await fsp.copyFile(result.file, copy);
+        const saved = await ingestFile(job.user_id, copy, result.name, result.mime, job.options.folderId ?? null);
+        savedFileId = saved.id;
+      } catch (e) {
+        console.error('[jobs] save to files failed', jobId, (e as Error).message);
+        saveError = `Rendered, but saving to My Files failed: ${(e as Error).message}`.slice(0, 500);
+      }
+    }
+    await query(`update export_jobs set status='completed', progress=100, output_name=$2, output_mime=$3, output_size_bytes=$4, output_blob_id=$5, saved_file_id=$6, error_message=$7, completed_at=now() where id=$1`,
+      [jobId, result.name, result.mime, blob.size, blob.id, savedFileId, saveError]);
     if (job.rendition_id) {
       await query(`update media_renditions set status='completed', progress=100, size_bytes=$2, blob_id=$3, width=$4, height=$5, completed_at=now() where id=$1`,
         [job.rendition_id, blob.size, blob.id, result.width ?? null, result.height ?? null]);
@@ -100,6 +115,9 @@ async function runJob(jobId: string) {
   } finally {
     running.delete(jobId);
     await fsp.rm(out, { force: true, recursive: true });
+    if (job.job_type === 'slides_video' && job.options?.assetsDir && String(job.options.assetsDir).startsWith(config.tmpDir)) {
+      await fsp.rm(job.options.assetsDir, { force: true, recursive: true }).catch(() => {});
+    }
   }
 }
 
@@ -156,9 +174,51 @@ async function process(job: any, out: string, onProgress: (p: number) => void, s
     if (job.source_folder_id) ({ name, entries } = await folderEntries(job.user_id, job.source_folder_id));
     else if (job.source_album_id) ({ name, entries } = await albumEntries(job.user_id, job.source_album_id));
     else entries = await filesEntries(job.user_id, job.source_file_ids);
+    const excluded = new Set<string>(Array.isArray(opts.excludeFileIds) ? opts.excludeFileIds : []);
+    entries = entries.filter((e) => !e.fileId || !excluded.has(e.fileId));
     const file = `${out}/output.zip`;
     await writeZip(entries, fs.createWriteStream(file), { signal, onEntry: (d, t) => onProgress(Math.min(99, Math.floor((d / t) * 100))) });
     return { file, name: `${path.basename(baseName(name)) || 'export'}.zip`, mime: MIME.zip };
+  }
+  if (job.job_type === 'video_custom') {
+    const f = await sourceFile(job.user_id, job.source_file_ids[0]);
+    const input = await storage.localPath(f.blob_id);
+    const o = opts.custom;
+    const file = `${out}/output.${o.format}`;
+    await customVideo(input, file, o, Number(f.duration_seconds) || null, onProgress, signal);
+    const p = await probe(file);
+    return { file, name: job.output_name || `${baseName(f.name)} (${p.width}x${p.height}).${o.format}`, mime: MIME[o.format], width: p.width, height: p.height };
+  }
+  if (job.job_type === 'video_edit') {
+    const o = opts.edit;
+    const main = await sourceFile(job.user_id, job.source_file_ids[0]);
+    const appends: string[] = [];
+    for (const id of o.appendFileIds || []) appends.push(await storage.localPath((await sourceFile(job.user_id, id)).blob_id));
+    const music = o.musicFileId ? await storage.localPath((await sourceFile(job.user_id, o.musicFileId)).blob_id) : null;
+    const watermark = o.watermarkFileId ? await storage.localPath((await sourceFile(job.user_id, o.watermarkFileId)).blob_id) : null;
+    const file = `${out}/output.${o.format}`;
+    await editVideo({ main: await storage.localPath(main.blob_id), appends, music, watermark }, o, out, file, onProgress, signal);
+    const p = await probe(file);
+    return { file, name: job.output_name || `${baseName(main.name)} (edited).${o.format}`, mime: MIME[o.format], width: p.width, height: p.height };
+  }
+  if (job.job_type === 'slides_video') {
+    const dir = String(opts.assetsDir || '');
+    if (!dir.startsWith(config.tmpDir) || !fs.existsSync(dir)) throw new Error('Slide images are no longer available — please export again');
+    const slides: SlideRenderInput[] = [];
+    for (const s of opts.slides || []) {
+      const media: SlideRenderInput['media'] = [];
+      for (const el of s.media || []) {
+        const f = await sourceFile(job.user_id, el.fileId);
+        const pth = await storage.localPath(f.blob_id);
+        const pr = await probe(pth).catch(() => null);
+        if (!pr) continue;
+        media.push({ ...el, path: pth, hasAudio: pr.hasAudio, hasVideo: pr.hasVideo, srcDuration: pr.duration });
+      }
+      slides.push({ image: path.join(dir, path.basename(String(s.image))), duration: Number(s.duration) || 5, transition: s.transition || 'none', media });
+    }
+    const file = `${out}/output.mp4`;
+    const r = await renderSlidesVideo(slides, out, file, { height: opts.height === 1080 ? 1080 : 720 }, onProgress, signal);
+    return { file, name: job.output_name || 'presentation.mp4', mime: MIME.mp4, width: r.width, height: r.height };
   }
   throw new Error('Unknown job type');
 }

@@ -9,6 +9,8 @@ export interface ZipEntry {
   /** resolves to a local file path (lazy so large sets stream one at a time) */
   source: () => Promise<string>;
   date?: Date;
+  /** originating file row (used to drop PIN-protected files) */
+  fileId?: string;
 }
 
 const STORE_EXT = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif', 'avif', 'heic', 'mp4', 'm4v', 'mov', 'webm', 'mkv', 'mp3', 'm4a', 'aac', 'ogg', 'opus', 'flac', 'zip', 'rar', '7z', 'gz', 'xz', 'bz2', 'pdf', 'docx', 'xlsx', 'pptx']);

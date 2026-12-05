@@ -194,7 +194,7 @@ create index if not exists renditions_file_idx on media_renditions(file_id);
 create table if not exists export_jobs (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references users(id) on delete cascade,
-  job_type text not null check (job_type in ('video_quality','format_export','zip_export')),
+  job_type text not null check (job_type in ('video_quality','format_export','zip_export','video_custom','video_edit','slides_video')),
   source_file_ids uuid[] not null default '{}',
   source_folder_id uuid,
   source_album_id uuid,
@@ -226,4 +226,33 @@ create table if not exists activity_logs (
   created_at timestamptz not null default now()
 );
 create index if not exists activity_user_idx on activity_logs(user_id, created_at desc);
+
+create table if not exists ideas (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references users(id) on delete cascade,
+  title text not null default '',
+  content text not null default '',
+  color text not null default 'default',
+  category text not null default 'general',
+  tags text[] not null default '{}',
+  checklist jsonb not null default '[]',
+  attached_file_ids uuid[] not null default '{}',
+  is_pinned boolean not null default false,
+  is_archived boolean not null default false,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists ideas_user_idx on ideas(user_id, updated_at desc);
+
+create table if not exists studio_projects (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references users(id) on delete cascade,
+  kind text not null check (kind in ('doc','slides')),
+  title text not null default '',
+  content_json jsonb not null default '{}',
+  is_locked boolean not null default false,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists studio_projects_user_idx on studio_projects(user_id, kind, updated_at desc);
 `;

@@ -17,6 +17,7 @@ WORKDIR /app
 COPY --from=build /app/server/package.json server/package.json
 COPY --from=build /app/server/node_modules server/node_modules
 COPY --from=build /app/server/dist server/dist
+COPY --from=build /app/server/assets server/assets
 COPY --from=build /app/client/dist client/dist
 WORKDIR /app/server
 ENV CLIENT_DIST=/app/client/dist

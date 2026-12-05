@@ -1,3 +1,6 @@
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import { ingestFile, workPath, presentFile } from '../lib/ingest.js';
 import { Router } from 'express';
 import { one, query } from '../db/pool.js';
 import { ah, HttpError, uuidParam, uuidList, isUuid, str } from '../lib/http.js';
@@ -7,6 +10,8 @@ import { sendBlob } from '../lib/serve.js';
 import { storage } from '../lib/storage.js';
 import { qualityByLabel, convertibleQualities, targetDimensions } from '../lib/media.js';
 import { logActivity } from '../lib/activity.js';
+import { blockedAmong, blockedFileIds } from '../lib/locks.js';
+import { folderEntries, albumEntries } from '../lib/collect.js';
 
 export const jobsRouter = Router();
 jobsRouter.use(requireAuth);
@@ -43,6 +48,7 @@ jobsRouter.post('/exports', ah(async (req, res) => {
   const maxDimension = req.body?.maxDimension ? Math.max(16, Math.min(16384, Number(req.body.maxDimension) || 0)) : null;
   const files = await query('select * from files where user_id=$1 and id = any($2::uuid[]) and not is_deleted', [u, ids]);
   if (!files.length) throw new HttpError(404, 'No files found');
+  if ((await blockedFileIds(req, u, files)).size) throw new HttpError(423, 'Enter the PIN of the protected items first', 'pin_required');
   const jobs = []; const skipped = [];
   for (const f of files) {
     if (!(FORMATS[f.category] || []).includes(format)) { skipped.push({ id: f.id, name: f.name, reason: 'unsupported_format' }); continue; }
@@ -77,13 +83,38 @@ jobsRouter.post('/exports/zip', ah(async (req, res) => {
     fileIds = uuidList(b.fileIds, 'fileIds');
     const c = await one('select count(*)::int as n from files where user_id=$1 and id = any($2::uuid[]) and not is_deleted', [u, fileIds]);
     if (!c.n) throw new HttpError(404, 'No files found');
+    if ((await blockedAmong(req, u, fileIds)).size) throw new HttpError(423, 'Enter the PIN of the protected items first', 'pin_required');
     name = b.name ? str(b.name, 'name', { max: 100 }) : `MYSPACE-${new Date().toISOString().slice(0, 10)}`;
   }
-  const j = await one(`insert into export_jobs (user_id, job_type, source_file_ids, source_folder_id, source_album_id, target_format, output_name)
-      values ($1,'zip_export',$2,$3,$4,'zip',$5) returning *`, [u, fileIds, folderId, albumId, `${name}.zip`]);
+  // PIN-protected files inside a folder/album that weren't opened with their PIN are left out of the archive.
+  let excludeFileIds: string[] = [];
+  if (folderId || albumId) {
+    const r = folderId ? await folderEntries(u, folderId) : await albumEntries(u, albumId!);
+    excludeFileIds = [...(await blockedAmong(req, u, r.entries.map((e) => e.fileId!).filter(Boolean)))];
+  }
+  const j = await one(`insert into export_jobs (user_id, job_type, source_file_ids, source_folder_id, source_album_id, target_format, output_name, options)
+      values ($1,'zip_export',$2,$3,$4,'zip',$5,$6) returning *`, [u, fileIds, folderId, albumId, `${name}.zip`, JSON.stringify({ excludeFileIds })]);
   enqueue(j.id);
   await logActivity(u, 'zip_export_start', folderId ? 'folder' : albumId ? 'album' : 'file', folderId ?? albumId, name);
   res.status(202).json({ job: present(j) });
+}));
+
+/** Keep a copy of a finished export/render in My Files. */
+jobsRouter.post('/jobs/:id/save', ah(async (req, res) => {
+  const u = uid(req);
+  const j = await one('select * from export_jobs where id=$1 and user_id=$2', [uuidParam(req), u]);
+  if (!j) throw new HttpError(404, 'Job not found');
+  if (j.status !== 'completed' || !j.output_blob_id) throw new HttpError(409, 'This job has no output yet');
+  if (j.saved_file_id) {
+    const f = await one('select * from files where id=$1 and user_id=$2 and not is_deleted', [j.saved_file_id, u]);
+    if (f) return res.json({ file: presentFile(f), already: true });
+  }
+  const folderId = isUuid(req.body?.folderId) ? req.body.folderId : null;
+  const tmp = await workPath(path.extname(j.output_name || ''));
+  await fsp.copyFile(await storage.localPath(j.output_blob_id), tmp);
+  const file = await ingestFile(u, tmp, j.output_name || 'export', j.output_mime || undefined, folderId);
+  await query('update export_jobs set saved_file_id=$2 where id=$1', [j.id, file.id]);
+  res.status(201).json({ file });
 }));
 
 jobsRouter.post('/jobs/:id/cancel', ah(async (req, res) => {

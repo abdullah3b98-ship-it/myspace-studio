@@ -20,7 +20,7 @@ export interface ProbeResult {
 
 export class AbortError extends Error { constructor() { super('Canceled'); this.name = 'AbortError'; } }
 
-function run(cmd: string, args: string[], opts: { signal?: AbortSignal; onStdout?: (s: string) => void } = {}) {
+export function run(cmd: string, args: string[], opts: { signal?: AbortSignal; onStdout?: (s: string) => void } = {}) {
   return new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
     if (opts.signal?.aborted) return reject(new AbortError());
     const p = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] });
@@ -133,7 +133,7 @@ export interface TranscodeOptions {
   signal?: AbortSignal;
 }
 
-function progressParser(duration: number | null | undefined, onProgress?: (p: number) => void) {
+export function progressParser(duration: number | null | undefined, onProgress?: (p: number) => void) {
   let buf = '';
   let last = -1;
   return (s: string) => {

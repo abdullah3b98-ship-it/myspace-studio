@@ -15,6 +15,15 @@ export async function migrate() {
         alter table blobs add constraint blobs_backend_check check (backend in ('pg','s3'));
       exception when others then null;
       end $m$`);
+    // Phase B: file/folder locks, job outputs saved to My Files, new studio job types.
+    for (const t of ['files', 'folders']) {
+      await c.query(`alter table ${t} add column if not exists is_locked boolean not null default false`);
+      await c.query(`alter table ${t} add column if not exists lock_pin_hash text`);
+    }
+    await c.query(`alter table export_jobs add column if not exists saved_file_id uuid`);
+    await c.query(`alter table export_jobs drop constraint if exists export_jobs_job_type_check`);
+    await c.query(`alter table export_jobs add constraint export_jobs_job_type_check
+                   check (job_type in ('video_quality','format_export','zip_export','video_custom','video_edit','slides_video'))`);
     // Jobs that were running when the server stopped can never finish.
     await c.query(`update export_jobs set status='failed', error_message='Server restarted during processing — please retry', completed_at=now()
                    where status in ('queued','processing')`);

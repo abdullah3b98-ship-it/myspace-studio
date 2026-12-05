@@ -7,10 +7,27 @@ import { storage } from '../lib/storage.js';
 import { assertQuota, quotaInfo } from '../lib/quota.js';
 import { logActivity } from '../lib/activity.js';
 import { randomToken } from '../lib/auth.js';
+import { folderLocks, grantsOf, lockState, missingPin, presentLock, assertMutable, assertTargetFolderOpen, assertContentAccess, blockedFileIds } from '../lib/locks.js';
+
+/** Add lock info (effective lock through parent folders + whether a PIN still has to be entered) to library rows. */
+async function annotateLocks(req: any, u: string, files: any[], folders: any[]) {
+  const map = await folderLocks(u);
+  const grants = grantsOf(req, u);
+  const pinRows = await query<{ id: string; lock_pin_hash: string }>('select id, lock_pin_hash from files where user_id=$1 and lock_pin_hash is not null', [u]);
+  const pinOf = new Map(pinRows.map((r) => [r.id, r.lock_pin_hash]));
+  const outFiles = files.map((f) => {
+    const st = lockState({ ...f, lock_pin_hash: pinOf.get(f.id) ?? null }, 'file', map);
+    const miss = missingPin(st, grants);
+    return { ...f, locked_effective: st.locked, pin_required: !!miss, pin_target: miss ? { id: miss.id, kind: miss.kind } : null };
+  });
+  const outFolders = folders.map((f) => presentLock(f, 'folder', map, grants));
+  return { files: outFiles, folders: outFolders };
+}
 
 export const libraryRouter = Router();
 libraryRouter.use(requireAuth);
 
+const stripFolder = (f: any) => { if (!f) return f; const { lock_pin_hash, ...rest } = f; return { ...rest, has_pin: !!lock_pin_hash }; };
 const COLOR_RE = /^#[0-9a-f]{6}$/i;
 const color = (v: unknown, d: string) => (typeof v === 'string' && COLOR_RE.test(v) ? v : d);
 
@@ -28,7 +45,8 @@ libraryRouter.get('/library', ah(async (req, res) => {
     query('select * from share_links where user_id=$1 order by created_at desc', [u]),
     quotaInfo(u),
   ]);
-  res.json({ files, folders, tags, albums, playlists, shares, storage: storageInfo });
+  const locked = await annotateLocks(req, u, files, folders);
+  res.json({ files: locked.files, folders: locked.folders, tags, albums, playlists, shares, storage: storageInfo });
 }));
 
 libraryRouter.get('/dashboard', ah(async (req, res) => {
@@ -84,7 +102,7 @@ libraryRouter.post('/folders', ah(async (req, res) => {
   await assertFolder(uid(req), parentId);
   const f = await one('insert into folders (user_id, parent_id, name, color) values ($1,$2,$3,$4) returning *', [uid(req), parentId, name, color(req.body?.color, '#3b82f6')]);
   await logActivity(uid(req), 'folder_create', 'folder', f.id, name);
-  res.status(201).json({ folder: f });
+  res.status(201).json({ folder: stripFolder(f) });
 }));
 
 libraryRouter.patch('/folders/:id', ah(async (req, res) => {
@@ -95,15 +113,17 @@ libraryRouter.patch('/folders/:id', ah(async (req, res) => {
   let name = cur.name, parent = cur.parent_id, col = cur.color;
   if (b.name !== undefined) name = cleanName(b.name);
   if (b.color !== undefined) col = color(b.color, cur.color);
+  if ((b.name !== undefined && name !== cur.name) || b.parentId !== undefined) await assertMutable(uid(req), [], [cur]);
   if (b.parentId !== undefined) {
     parent = b.parentId === null || b.parentId === '' ? null : b.parentId;
     if (parent && !isUuid(parent)) throw new HttpError(400, 'Invalid parentId');
     await assertFolder(uid(req), parent);
+    await assertTargetFolderOpen(uid(req), parent);
     if (await wouldCycle(uid(req), id, parent)) throw new HttpError(400, 'A folder cannot be moved into itself', 'cycle');
   }
   const f = await one('update folders set name=$3, parent_id=$4, color=$5, updated_at=now() where id=$1 and user_id=$2 returning *', [id, uid(req), name, parent, col]);
   await logActivity(uid(req), b.parentId !== undefined ? 'folder_move' : 'folder_rename', 'folder', id, name);
-  res.json({ folder: f });
+  res.json({ folder: stripFolder(f) });
 }));
 
 libraryRouter.post('/folders/:id/copy', ah(async (req, res) => {
@@ -113,10 +133,12 @@ libraryRouter.post('/folders/:id/copy', ah(async (req, res) => {
   if (target && !isUuid(target)) throw new HttpError(400, 'Invalid parentId');
   await assertFolder(u, target);
   if (await wouldCycle(u, id, target)) throw new HttpError(400, 'A folder cannot be copied into itself', 'cycle');
+  await assertTargetFolderOpen(u, target);
   const tree = await query(`with recursive t as (select * from folders where id=$1 and user_id=$2 and not is_deleted
       union all select f.* from folders f join t on f.parent_id=t.id where f.user_id=$2 and not f.is_deleted) select * from t`, [id, u]);
   if (!tree.length) throw new HttpError(404, 'Folder not found');
   const files = await query('select * from files where user_id=$1 and folder_id = any($2::uuid[]) and not is_deleted', [u, tree.map((t) => t.id)]);
+  if ((await blockedFileIds(req, u, files)).size) throw new HttpError(423, 'Enter the PIN of the protected items first', 'pin_required');
   await assertQuota(u, files.reduce((s, f) => s + Number(f.size_bytes), 0));
   const map = new Map<string, string>();
   for (const f of tree) { // tree is ordered parents-first by the recursive CTE
@@ -145,6 +167,8 @@ libraryRouter.patch('/files/:id', ah(async (req, res) => {
   const cur = await one('select * from files where id=$1 and user_id=$2 and not is_deleted', [id, u]);
   if (!cur) throw new HttpError(404, 'File not found');
   const b = req.body ?? {};
+  if ((b.name !== undefined && b.name !== cur.name) || (b.folderId !== undefined && (b.folderId || null) !== cur.folder_id) || (b.isPublic === true && !cur.is_public)) await assertMutable(u, [cur]);
+  if (b.folderId) await assertTargetFolderOpen(u, String(b.folderId));
   const sets: string[] = []; const vals: unknown[] = [id, u];
   const add = (c: string, v: unknown) => { vals.push(v); sets.push(`${c}=$${vals.length}`); };
   if (b.name !== undefined) add('name', cleanName(b.name));
@@ -172,12 +196,14 @@ libraryRouter.post('/files/bulk', ah(async (req, res) => {
   switch (action) {
     case 'favorite': sql = 'is_favorite=true'; break;
     case 'unfavorite': sql = 'is_favorite=false'; break;
-    case 'public': sql = 'is_public=true'; break;
+    case 'public': sql = 'is_public=true'; await assertMutable(u, await query('select id, folder_id, is_locked from files where user_id=$1 and id = any($2::uuid[])', [u, ids])); break;
     case 'private': sql = 'is_public=false'; break;
     case 'move': {
       const fid = req.body?.folderId ? String(req.body.folderId) : null;
       if (fid && !isUuid(fid)) throw new HttpError(400, 'Invalid folderId');
       await assertFolder(u, fid);
+      await assertTargetFolderOpen(u, fid);
+      await assertMutable(u, await query('select id, folder_id, is_locked from files where user_id=$1 and id = any($2::uuid[])', [u, ids]));
       params.push(fid); sql = 'folder_id=$3'; break;
     }
     default: throw new HttpError(400, 'Unknown action');
@@ -195,6 +221,8 @@ libraryRouter.post('/files/:id/copy', ah(async (req, res) => {
   const target = req.body?.folderId === undefined ? f.folder_id : (req.body.folderId || null);
   if (target && !isUuid(target)) throw new HttpError(400, 'Invalid folderId');
   await assertFolder(u, target);
+  await assertTargetFolderOpen(u, target);
+  await assertContentAccess(req, u, f);
   await assertQuota(u, Number(f.size_bytes));
   const dot = f.name.lastIndexOf('.');
   const name = target === f.folder_id ? (dot > 0 ? `${f.name.slice(0, dot)} (copy)${f.name.slice(dot)}` : `${f.name} (copy)`) : f.name;
@@ -217,6 +245,9 @@ libraryRouter.post('/items/trash', ah(async (req, res) => {
   const folderIds = optUuidList(req.body?.folderIds, 'folderIds');
   if (!fileIds.length && !folderIds.length) throw new HttpError(400, 'Nothing selected');
   const all = await descendantFolders(u, folderIds, false);
+  const targetFiles = await query('select id, folder_id, is_locked from files where user_id=$1 and not is_deleted and (id = any($2::uuid[]) or folder_id = any($3::uuid[]))', [u, fileIds, all]);
+  const targetFolders = await query('select id, parent_id, is_locked from folders where user_id=$1 and id = any($2::uuid[])', [u, all]);
+  await assertMutable(u, targetFiles, targetFolders);
   await tx(async (c) => {
     if (fileIds.length) await c.query('update files set is_deleted=true, deleted_at=now() where user_id=$1 and id = any($2::uuid[]) and not is_deleted', [u, fileIds]);
     if (all.length) {
@@ -233,7 +264,7 @@ libraryRouter.get('/trash', ah(async (req, res) => {
   const files = await filesWithTags(u, `f.is_deleted and (f.folder_id is null or f.folder_id not in (select id from folders where user_id=$1 and is_deleted))`, []);
   const folders = await query(`select fo.*, (select count(*) from files where folder_id=fo.id)::int as file_count from folders fo where fo.user_id=$1 and fo.is_deleted
       and (fo.parent_id is null or fo.parent_id not in (select id from folders where user_id=$1 and is_deleted)) order by fo.deleted_at desc`, [u]);
-  res.json({ files, folders });
+  res.json({ files, folders: folders.map(stripFolder) });
 }));
 
 libraryRouter.post('/items/restore', ah(async (req, res) => {

@@ -3,6 +3,7 @@ import { one, query } from '../db/pool.js';
 import { ah, HttpError, uuidParam, isUuid } from '../lib/http.js';
 import { sendBlob } from '../lib/serve.js';
 import { presentFile } from '../lib/ingest.js';
+import { pinProtected, folderLocks, lockState } from '../lib/locks.js';
 
 export const publicRouter = Router();
 
@@ -10,15 +11,23 @@ const TOKEN_RE = /^[A-Za-z0-9_-]{8,64}$/;
 const tok = (v: unknown) => { if (typeof v !== 'string' || !TOKEN_RE.test(v)) throw new HttpError(404, 'Link not found'); return v; };
 
 const PUBLIC_FILE_COLS = 'id, name, mime_type, category, size_bytes, width, height, duration_seconds, created_at, thumb_blob_id, blob_id';
-const pub = (f: any) => { const p = presentFile(f); delete p.sha256_hash; delete p.notes; delete p.user_id; delete p.folder_id; return p; };
+const pub = (f: any) => { const p = presentFile(f); delete p.sha256_hash; delete p.notes; delete p.user_id; delete p.folder_id; delete p.is_locked; delete p.has_pin; return p; };
+
+/** Hide PIN-protected files from public listings. */
+async function publicOnly(userId: string, rows: any[]) {
+  const map = await folderLocks(userId);
+  return rows.filter((r) => lockState({ id: r.id, folder_id: r.fid, lock_pin_hash: r.lock_pin_hash }, 'file', map).pins.length === 0)
+    .map(({ fid, lock_pin_hash, ...rest }) => rest);
+}
 
 async function shareFor(token: string) {
-  const s = await one(`select s.*, f.name, f.mime_type, f.category, f.size_bytes, f.width, f.height, f.duration_seconds, f.blob_id, f.thumb_blob_id, f.created_at as file_created_at,
+  const s = await one(`select s.*, f.folder_id, f.lock_pin_hash, f.name, f.mime_type, f.category, f.size_bytes, f.width, f.height, f.duration_seconds, f.blob_id, f.thumb_blob_id, f.created_at as file_created_at,
       u.username, u.display_name
       from share_links s join files f on f.id=s.file_id join users u on u.id=s.user_id
       where s.token=$1 and not f.is_deleted`, [token]);
   if (!s || !s.is_active) throw new HttpError(404, 'This link is no longer available', 'link_inactive');
   if (s.expires_at && new Date(s.expires_at) < new Date()) throw new HttpError(410, 'This link has expired', 'link_expired');
+  if (await pinProtected(s.user_id, { id: s.file_id, folder_id: s.folder_id, lock_pin_hash: s.lock_pin_hash })) throw new HttpError(404, 'This link is no longer available', 'link_inactive');
   return s;
 }
 
@@ -55,8 +64,9 @@ async function publicAlbum(token: string) {
 
 publicRouter.get('/public/album/:token', ah(async (req, res) => {
   const a = await publicAlbum(tok(req.params.token));
-  const files = await query(`select ${PUBLIC_FILE_COLS.split(', ').map((c) => 'f.' + c).join(', ')} from album_items ai join files f on f.id=ai.file_id
+  const all = await query(`select ${PUBLIC_FILE_COLS.split(', ').map((c) => 'f.' + c).join(', ')}, f.folder_id as fid, f.lock_pin_hash from album_items ai join files f on f.id=ai.file_id
       where ai.album_id=$1 and not f.is_deleted order by ai.position`, [a.id]);
+  const files = await publicOnly(a.user_id, all);
   res.json({ album: { title: a.title, description: a.description, created_at: a.created_at, owner: { username: a.username, display_name: a.display_name } }, files: files.map(pub) });
 }));
 
@@ -65,7 +75,7 @@ publicRouter.get('/public/album/:token/files/:fileId/:kind', ah(async (req, res)
   const a = await publicAlbum(tok(req.params.token));
   const fileId = uuidParam(req, 'fileId');
   const f = await one(`select f.* from album_items ai join files f on f.id=ai.file_id where ai.album_id=$1 and f.id=$2 and not f.is_deleted`, [a.id, fileId]);
-  if (!f) throw new HttpError(404, 'File not found');
+  if (!f || await pinProtected(f.user_id, f)) throw new HttpError(404, 'File not found');
   if (req.params.kind === 'thumb') {
     if (!f.thumb_blob_id) throw new HttpError(404, 'No thumbnail');
     return sendBlob(req, res, { blobId: f.thumb_blob_id, name: 'thumb.jpg', mime: 'image/jpeg' });
@@ -77,7 +87,8 @@ publicRouter.get('/public/profile/:username', ah(async (req, res) => {
   const username = String(req.params.username || '').toLowerCase();
   const u = await one('select id, username, display_name, bio, avatar_blob_id, created_at, is_public_profile from users where username=$1', [username]);
   if (!u || !u.is_public_profile) throw new HttpError(404, 'Profile not found or private');
-  const files = await query(`select ${PUBLIC_FILE_COLS} from files where user_id=$1 and is_public and not is_deleted order by created_at desc limit 500`, [u.id]);
+  const all = await query(`select ${PUBLIC_FILE_COLS}, folder_id as fid, lock_pin_hash from files where user_id=$1 and is_public and not is_deleted order by created_at desc limit 500`, [u.id]);
+  const files = await publicOnly(u.id, all);
   const albums = await query(`select a.id, a.title, a.description, a.share_token, a.created_at, a.cover_file_id,
       (select count(*) from album_items ai join files f on f.id=ai.file_id where ai.album_id=a.id and not f.is_deleted)::int as count,
       coalesce(a.cover_file_id, (select ai.file_id from album_items ai join files f on f.id=ai.file_id where ai.album_id=a.id and not f.is_deleted and f.thumb_blob_id is not null order by ai.position limit 1)) as cover_id
@@ -91,7 +102,7 @@ publicRouter.get('/public/profile/:username', ah(async (req, res) => {
 publicRouter.get('/public/files/:id/:kind', ah(async (req, res) => {
   if (!['content', 'thumb'].includes(String(req.params.kind))) throw new HttpError(404, 'Not found');
   const f = await one(`select f.* from files f join users u on u.id=f.user_id where f.id=$1 and f.is_public and not f.is_deleted`, [uuidParam(req)]);
-  if (!f) throw new HttpError(404, 'File not found');
+  if (!f || await pinProtected(f.user_id, f)) throw new HttpError(404, 'File not found');
   if (req.params.kind === 'thumb') {
     if (!f.thumb_blob_id) throw new HttpError(404, 'No thumbnail');
     return sendBlob(req, res, { blobId: f.thumb_blob_id, name: 'thumb.jpg', mime: 'image/jpeg', cache: 'public' });

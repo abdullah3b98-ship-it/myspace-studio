@@ -78,8 +78,8 @@ export async function ingestFile(userId: string, tempPath: string, originalName:
 
 export function presentFile(row: any) {
   if (!row) return row;
-  const { blob_id, thumb_blob_id, ...rest } = row;
-  return { ...rest, has_thumb: !!thumb_blob_id, duration_seconds: row.duration_seconds == null ? null : Number(row.duration_seconds), fps: row.fps == null ? null : Number(row.fps) };
+  const { blob_id, thumb_blob_id, lock_pin_hash, ...rest } = row;
+  return { ...rest, is_locked: !!row.is_locked, has_pin: !!lock_pin_hash, has_thumb: !!thumb_blob_id, duration_seconds: row.duration_seconds == null ? null : Number(row.duration_seconds), fps: row.fps == null ? null : Number(row.fps) };
 }
 
 export async function filesWithTags(userId: string, where: string, params: unknown[]) {

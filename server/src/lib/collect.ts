@@ -9,6 +9,7 @@ const toEntry = (prefix: string) => (r: Row): ZipEntry => ({
   name: prefix ? `${prefix}/${r.name}` : r.name,
   source: () => storage.localPath(r.blob_id),
   date: new Date(r.created_at),
+  fileId: r.id,
 });
 
 export async function filesEntries(userId: string, fileIds: string[]): Promise<ZipEntry[]> {
