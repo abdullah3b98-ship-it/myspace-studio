@@ -27,6 +27,7 @@ export function ExportModal({ files, onClose }: { files: FileItem[]; onClose: ()
   const [bitrate, setBitrate] = useState(192);
   const [sampleRate, setSampleRate] = useState('');
   const [maxDim, setMaxDim] = useState('');
+  const [customDim, setCustomDim] = useState('1600');
   const [busy, setBusy] = useState(false);
   const targets = group ? files.filter((f) => groupOf(f) === group) : [];
   const minShort = Math.min(...targets.filter((f) => f.width && f.height).map((f) => Math.min(f.width!, f.height!)), 99999);
@@ -38,7 +39,7 @@ export function ExportModal({ files, onClose }: { files: FileItem[]; onClose: ()
       if (mode === 'zip') {
         await post('/api/exports/zip', { fileIds: files.map((f) => f.id) });
       } else {
-        const r = await post('/api/exports', { fileIds: targets.map((f) => f.id), format, quality, resolution: resolution || undefined, bitrate: format === 'mp3' ? bitrate : undefined, sampleRate: sampleRate || undefined, maxDimension: maxDim || undefined });
+        const r = await post('/api/exports', { fileIds: targets.map((f) => f.id), format, quality, resolution: resolution || undefined, bitrate: format === 'mp3' ? bitrate : undefined, sampleRate: sampleRate || undefined, maxDimension: (maxDim === 'custom' ? customDim : maxDim) || undefined });
         if (r.skipped?.length) toast(t('export.skipped', { n: r.skipped.length }), 'info');
       }
       track();
@@ -80,7 +81,12 @@ export function ExportModal({ files, onClose }: { files: FileItem[]; onClose: ()
               <Select label={t('export.maxDim')} value={maxDim} onChange={(e) => setMaxDim(e.target.value)} className="w-full">
                 <option value="">{t('export.originalSize')}</option>
                 {[3840, 2560, 1920, 1280, 1024, 640, 320].map((d) => <option key={d} value={d}>{d}px</option>)}
+                <option value="custom">{t('export.customSize')}</option>
               </Select>
+            )}
+            {group === 'image' && maxDim === 'custom' && (
+              <input type="number" min={16} max={8192} placeholder="px" value={customDim} onChange={(e) => setCustomDim(e.target.value)} dir="ltr"
+                className="w-full h-10 rounded-xl bg-panel border border-line px-3 text-sm outline-none focus:border-brand" aria-label={t('export.customSize')} />
             )}
             {group === 'video' && !isAudioOut && (
               <Select label={t('export.resolution')} value={resolution} onChange={(e) => setResolution(e.target.value)} className="w-full">

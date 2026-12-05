@@ -1,5 +1,7 @@
 import { useState } from 'react';
-import { DownloadCloud, X, RotateCcw, Download, Trash2, CheckCircle2, AlertTriangle, Loader2, Ban, Film, FileOutput, Archive, File as FileIcon, Clock } from 'lucide-react';
+import { DownloadCloud, X, RotateCcw, Download, Trash2, CheckCircle2, AlertTriangle, Loader2, Ban, Film, FileOutput, Archive, File as FileIcon, Clock, Clapperboard, Presentation, FolderPlus, FolderCheck } from 'lucide-react';
+import { post } from '../lib/api';
+import { useLibrary } from '../context/Library';
 import { useDownloads, type DownloadItem } from '../context/Downloads';
 import { useJobs } from '../context/Jobs';
 import { useToast } from '../context/Toast';
@@ -73,7 +75,11 @@ function StatusBadge({ s }: { s: string }) {
 
 function JobRow({ j, lang, onCancel, onRetry, onRemove, onDownload }: { j: Job; lang: string; onCancel: () => void; onRetry: () => void; onRemove: () => void; onDownload: () => void }) {
   const { t } = usePrefs();
-  const Icon = j.job_type === 'video_quality' ? Film : j.job_type === 'zip_export' ? Archive : FileOutput;
+  const Icon = j.job_type === 'video_quality' || j.job_type === 'video_custom' ? Film : j.job_type === 'video_edit' ? Clapperboard : j.job_type === 'slides_video' ? Presentation : j.job_type === 'zip_export' ? Archive : FileOutput;
+  const lib = useLibrary();
+  const toast = useToast();
+  const [saving, setSaving] = useState(false);
+  const saveToFiles = async () => { setSaving(true); try { await post(`/api/jobs/${j.id}/save`); await lib.refresh(); toast(t('studio.savedToast'), 'success'); } catch (e: any) { toast(e.message, 'error'); } finally { setSaving(false); } };
   const active = j.status === 'queued' || j.status === 'processing';
   return (
     <div className="px-4 py-3">
@@ -90,6 +96,8 @@ function JobRow({ j, lang, onCancel, onRetry, onRemove, onDownload }: { j: Job; 
         </div>
         <StatusBadge s={j.status} />
         {active && <Button size="sm" variant="ghost" icon={<X className="size-4" />} onClick={onCancel}>{t('common.cancel')}</Button>}
+        {j.saved_file_id && <Badge color="#22c55e"><FolderCheck className="size-3" />{t('studio.savedBadge')}</Badge>}
+        {j.status === 'completed' && j.has_output && !j.saved_file_id && j.job_type !== 'zip_export' && <Button size="sm" variant="outline" loading={saving} icon={<FolderPlus className="size-4" />} onClick={saveToFiles}>{t('studio.saveToFiles')}</Button>}
         {j.status === 'completed' && j.has_output && <Button size="sm" variant="primary" icon={<Download className="size-4" />} onClick={onDownload}>{t('dl.redownload')}</Button>}
         {(j.status === 'failed' || j.status === 'canceled') && <Button size="sm" variant="secondary" icon={<RotateCcw className="size-4" />} onClick={onRetry}>{t('common.retry')}</Button>}
         {!active && <IconButton label={t('common.delete')} onClick={onRemove}><Trash2 className="size-4" /></IconButton>}

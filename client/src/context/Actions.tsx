@@ -1,4 +1,6 @@
 import { createContext, useCallback, useContext, useState, type ReactNode } from 'react';
+import { Lock, KeyRound } from 'lucide-react';
+import { Button, Input, Modal, Toggle } from '../components/ui';
 import { post, patch } from '../lib/api';
 import { useLibrary } from './Library';
 import { useToast } from './Toast';
@@ -14,7 +16,9 @@ import { DetailsDrawer } from '../components/DetailsDrawer';
 import { CollectionModal } from '../components/CollectionModal';
 import { DuplicatesModal } from '../components/DuplicatesModal';
 import { MediaViewer } from '../components/MediaViewer';
-import type { FileItem, Folder } from '../lib/types';
+import type { FileItem, Folder, PinTarget } from '../lib/types';
+
+export type LockItem = { kind: 'file'; item: FileItem } | { kind: 'folder'; item: Folder };
 
 interface Actions {
   openViewer: (files: FileItem[], index: number) => void;
@@ -36,13 +40,17 @@ interface Actions {
   details: (f: FileItem) => void;
   addTo: (kind: 'albums' | 'playlists', files: FileItem[]) => void;
   duplicates: () => void;
+  lock: (items: LockItem[]) => void;
+  unlock: (it: LockItem) => Promise<void>;
+  requirePin: (target: PinTarget) => Promise<boolean>;
+  forgetPins: () => Promise<void>;
 }
 const C = createContext<Actions>(null as any);
 
 type ModalState =
   | { k: 'move'; files: FileItem[]; folders: Folder[] } | { k: 'copy'; files: FileItem[]; folder?: Folder }
   | { k: 'share'; file: FileItem } | { k: 'quality'; file: FileItem } | { k: 'export'; files: FileItem[] } | { k: 'tags'; files: FileItem[] }
-  | { k: 'details'; id: string } | { k: 'coll'; kind: 'albums' | 'playlists'; files: FileItem[] } | { k: 'dupes' } | null;
+  | { k: 'details'; id: string } | { k: 'coll'; kind: 'albums' | 'playlists'; files: FileItem[] } | { k: 'dupes' } | { k: 'lock'; items: LockItem[] } | null;
 
 export function ActionsProvider({ children }: { children: ReactNode }) {
   const lib = useLibrary();
@@ -116,9 +124,28 @@ export function ActionsProvider({ children }: { children: ReactNode }) {
     } catch (e) { fail(e); lib.refresh(); }
   };
 
+  const pinPrompt = (title: string) => dialogs.prompt({ title, label: t('lock.pinLabel'), type: 'password', placeholder: '••••', confirm: t('lock.unlockBtn') });
+  const requirePin = async (target: PinTarget) => {
+    for (;;) {
+      const pin = await pinPrompt(t('lock.enterPin'));
+      if (!pin) return false;
+      try { await post(`/api/${target.kind}s/${target.id}/verify-pin`, { pin }); await lib.refresh(); toast(t('lock.unlockedTemp')); return true; }
+      catch (e: any) { if (e.code === 'wrong_pin') toast(t('lock.wrongPin'), 'error'); else { fail(e); return false; } }
+    }
+  };
+  const unlock = async (it: LockItem) => {
+    let pin: string | null | undefined;
+    if (it.item.has_pin) { pin = await pinPrompt(t('lock.unlockTitle')); if (!pin) return; }
+    try { await post(`/api/${it.kind}s/${it.item.id}/unlock`, pin ? { pin } : {}); await lib.refresh(); toast(t('lock.unlocked')); }
+    catch (e: any) { toast(e.code === 'wrong_pin' ? t('lock.wrongPin') : e.message, 'error'); }
+  };
+  const forgetPins = async () => { try { await post('/api/locks/forget'); await lib.refresh(); toast(t('lock.relocked')); } catch (e) { fail(e); } };
+  const guard = async (f: FileItem) => !f.pin_required || !f.pin_target || requirePin(f.pin_target);
+
   const value: Actions = {
-    openViewer: (files, index) => setViewer({ files, index }),
-    download, downloadZip, downloadFolder, rename, renameFolder, newFolder, trash, favorite, setPublic,
+    openViewer: async (files, index) => { if (await guard(files[index])) setViewer({ files, index }); },
+    download: async (f) => { if (await guard(f)) download(f); },
+    downloadZip, downloadFolder, rename, renameFolder, newFolder, trash, favorite, setPublic,
     move: (files, folders = []) => setModal({ k: 'move', files, folders }),
     copy: (files, folder) => setModal({ k: 'copy', files, folder }),
     share: (file) => setModal({ k: 'share', file }),
@@ -128,6 +155,8 @@ export function ActionsProvider({ children }: { children: ReactNode }) {
     details: (f) => setModal({ k: 'details', id: f.id }),
     addTo: (kind, files) => setModal({ k: 'coll', kind, files }),
     duplicates: () => setModal({ k: 'dupes' }),
+    lock: (items) => setModal({ k: 'lock', items }),
+    unlock, requirePin, forgetPins,
   };
 
   const liveFile = (f: FileItem) => lib.fileById.get(f.id) ?? f;
@@ -136,7 +165,7 @@ export function ActionsProvider({ children }: { children: ReactNode }) {
       {children}
       {viewer && (
         <MediaViewer files={viewer.files.map(liveFile)} index={viewer.index} onIndex={(i) => setViewer((v) => v && { ...v, index: i })} onClose={() => setViewer(null)}
-          owner={{ onDownload: download, onQuality: value.quality, onExport: (f) => value.exportFiles([f]), onShare: value.share, onDetails: value.details }} />
+          owner={{ onDownload: value.download, onQuality: value.quality, onExport: (f) => value.exportFiles([f]), onShare: value.share, onDetails: value.details }} />
       )}
       {modal?.k === 'move' && <FolderPicker open title={t('action.move')} confirmLabel={t('action.moveHere')} exclude={modal.folders.map((f) => f.id)} onClose={close} onPick={doMove} />}
       {modal?.k === 'copy' && <FolderPicker open title={t('action.copy')} confirmLabel={t('action.copyHere')} exclude={modal.folder ? [modal.folder.id] : []} onClose={close} onPick={doCopy} />}
@@ -147,7 +176,44 @@ export function ActionsProvider({ children }: { children: ReactNode }) {
       {modal?.k === 'details' && <DetailsDrawer fileId={modal.id} onClose={close} />}
       {modal?.k === 'coll' && <CollectionModal kind={modal.kind} files={modal.files} onClose={close} />}
       {modal?.k === 'dupes' && <DuplicatesModal onClose={close} />}
+      {modal?.k === 'lock' && <LockModal items={modal.items} onClose={close} onDone={async () => { close(); await lib.refresh(); }} />}
     </C.Provider>
   );
 }
 export const useActions = () => useContext(C);
+
+function LockModal({ items, onClose, onDone }: { items: LockItem[]; onClose: () => void; onDone: () => void }) {
+  const t = useT();
+  const toast = useToast();
+  const [usePin, setUsePin] = useState(false);
+  const [pin, setPin] = useState('');
+  const [pin2, setPin2] = useState('');
+  const [busy, setBusy] = useState(false);
+  const valid = !usePin || (/^\d{4,8}$/.test(pin) && pin === pin2);
+  const submit = async () => {
+    setBusy(true);
+    try {
+      for (const it of items) await post(`/api/${it.kind}s/${it.item.id}/lock`, usePin ? { pin } : {});
+      toast(t('lock.locked', { n: items.length }), 'success');
+      onDone();
+    } catch (e: any) { toast(e.message, 'error'); } finally { setBusy(false); }
+  };
+  return (
+    <Modal open size="sm" onClose={onClose} title={<span className="flex items-center gap-2"><Lock className="size-5 text-brand" />{t('lock.title')}</span>}
+      footer={<><Button variant="ghost" onClick={onClose}>{t('common.cancel')}</Button><Button variant="primary" loading={busy} disabled={!valid} onClick={submit} icon={<Lock className="size-4" />}>{t('lock.lockBtn')}</Button></>}>
+      <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); if (valid) submit(); }}>
+        <p className="text-sm text-muted">{t('lock.desc')}</p>
+        <p className="text-xs text-faint truncate" dir="auto">{items.map((i) => i.item.name).join('، ')}</p>
+        <Toggle checked={usePin} onChange={setUsePin} label={t('lock.withPin')} desc={t('lock.withPinDesc')} />
+        {usePin && (
+          <div className="grid grid-cols-2 gap-3">
+            <Input autoFocus label={t('lock.pinLabel')} type="password" inputMode="numeric" maxLength={8} value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))} icon={<KeyRound className="size-4" />} />
+            <Input label={t('lock.pinConfirm')} type="password" inputMode="numeric" maxLength={8} value={pin2} onChange={(e) => setPin2(e.target.value.replace(/\D/g, ''))} error={pin2 && pin !== pin2 ? t('lock.pinMismatch') : undefined} />
+          </div>
+        )}
+        {usePin && <p className="text-xs text-faint">{t('lock.pinHint')}</p>}
+        <button type="submit" hidden />
+      </form>
+    </Modal>
+  );
+}

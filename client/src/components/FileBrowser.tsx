@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Search, LayoutGrid, List, MoreVertical, Download, FileOutput, FolderInput, Copy, Star, Tag, Trash2, X, Eye, Pencil, Link2, Film, Info,
-  Folder as FolderIcon, UploadCloud, CheckSquare, Square, Images, ListMusic, Globe, Lock, SlidersHorizontal, CopyCheck, FolderArchive, CheckCheck,
+  Folder as FolderIcon, UploadCloud, CheckSquare, Square, Images, ListMusic, Globe, Lock, SlidersHorizontal, CopyCheck, FolderArchive, CheckCheck, Unlock, KeyRound, LockKeyhole,
 } from 'lucide-react';
 import { Button, IconButton, Menu, Select, Segmented, Badge, cx, type MenuItem } from './ui';
 import { FileThumb } from './FileThumb';
@@ -88,27 +88,42 @@ export function FileBrowser({ files, folders = [], onOpenFolder, uploadFolderId 
     { label: t('action.export'), icon: <FileOutput />, onClick: () => a.exportFiles([f]), hidden: !['image', 'gif', 'video', 'audio'].includes(f.category) },
     { label: t('action.share'), icon: <Link2 />, onClick: () => a.share(f) },
     { divider: true, label: '', onClick: () => {} },
-    { label: t('action.rename'), icon: <Pencil />, onClick: () => a.rename(f) },
-    { label: t('action.move'), icon: <FolderInput />, onClick: () => a.move([f]) },
+    { label: t('action.rename'), icon: <Pencil />, onClick: () => a.rename(f), hidden: !!f.locked_effective },
+    { label: t('action.move'), icon: <FolderInput />, onClick: () => a.move([f]), hidden: !!f.locked_effective },
     { label: t('action.copy'), icon: <Copy />, onClick: () => a.copy([f]) },
     { label: f.is_favorite ? t('action.unfavorite') : t('action.favorite'), icon: <Star />, onClick: () => a.favorite([f]) },
     { label: t('action.tags'), icon: <Tag />, onClick: () => a.tags([f]) },
+    { label: t('lock.enterPin'), icon: <KeyRound />, onClick: () => f.pin_target && a.requirePin(f.pin_target), hidden: !f.pin_required },
+    { label: t('lock.lock'), icon: <Lock />, onClick: () => a.lock([{ kind: 'file', item: f }]), hidden: !!f.is_locked },
+    { label: t('lock.unlock'), icon: <Unlock />, onClick: () => a.unlock({ kind: 'file', item: f }), hidden: !f.is_locked },
     { label: t('coll.addToAlbum'), icon: <Images />, onClick: () => a.addTo('albums', [f]), hidden: !['image', 'gif', 'video'].includes(f.category) },
     { label: t('coll.addToPlaylist'), icon: <ListMusic />, onClick: () => a.addTo('playlists', [f]), hidden: !['audio', 'video'].includes(f.category) },
     { label: t('action.details'), icon: <Info />, onClick: () => a.details(f) },
     ...(extraFileActions?.(f) ?? []),
     { divider: true, label: '', onClick: () => {} },
-    { label: t('action.trash'), icon: <Trash2 />, onClick: () => a.trash([f]), danger: true },
+    { label: t('action.trash'), icon: <Trash2 />, onClick: () => a.trash([f]), danger: true, hidden: !!f.locked_effective },
   ];
   const folderMenu = (f: Folder): MenuItem[] => [
-    { label: t('action.open'), icon: <FolderIcon />, onClick: () => onOpenFolder?.(f) },
+    { label: t('action.open'), icon: <FolderIcon />, onClick: () => openFolder(f) },
     { label: t('action.downloadZip'), icon: <FolderArchive />, onClick: () => a.downloadFolder(f) },
-    { label: t('action.rename'), icon: <Pencil />, onClick: () => a.renameFolder(f) },
-    { label: t('action.move'), icon: <FolderInput />, onClick: () => a.move([], [f]) },
+    { label: t('action.rename'), icon: <Pencil />, onClick: () => a.renameFolder(f), hidden: !!f.locked_effective },
+    { label: t('action.move'), icon: <FolderInput />, onClick: () => a.move([], [f]), hidden: !!f.locked_effective },
+    { label: t('lock.enterPin'), icon: <KeyRound />, onClick: () => f.pin_target && a.requirePin(f.pin_target), hidden: !f.pin_required },
+    { label: t('lock.lock'), icon: <Lock />, onClick: () => a.lock([{ kind: 'folder', item: f }]), hidden: !!f.is_locked },
+    { label: t('lock.unlock'), icon: <Unlock />, onClick: () => a.unlock({ kind: 'folder', item: f }), hidden: !f.is_locked },
     { label: t('action.copy'), icon: <Copy />, onClick: () => a.copy([], f) },
     { divider: true, label: '', onClick: () => {} },
-    { label: t('action.trash'), icon: <Trash2 />, onClick: () => a.trash([], [f]), danger: true },
+    { label: t('action.trash'), icon: <Trash2 />, onClick: () => a.trash([], [f]), danger: true, hidden: !!f.locked_effective },
   ];
+
+  const openFolder = async (f: Folder) => { if (f.pin_required && f.pin_target && !(await a.requirePin(f.pin_target))) return; onOpenFolder?.(f); };
+  const tagCounts = useMemo(() => { const c = new Map<string, number>(); for (const f of files) for (const id of f.tag_ids) c.set(id, (c.get(id) ?? 0) + 1); return c; }, [files]);
+  const usedTags = tags.filter((tg) => tagCounts.has(tg.id));
+  const lockBadge = (it: { is_locked?: boolean; has_pin?: boolean; locked_effective?: boolean; pin_required?: boolean }) => (it.locked_effective || it.has_pin) ? (
+    <span className="size-7 rounded-lg bg-black/55 backdrop-blur flex items-center justify-center" title={it.pin_required ? t('lock.pinProtected') : t('lock.lockedBadge')} data-testid="lock-badge">
+      {it.has_pin || it.pin_required ? <LockKeyhole className="size-3.5 text-violet-300" /> : <Lock className="size-3.5 text-sky-300" />}
+    </span>
+  ) : null;
 
   const onItemClick = (e: React.MouseEvent, id: string, open: () => void) => {
     if (selecting || e.ctrlKey || e.metaKey || e.shiftKey) { e.preventDefault(); toggle(id); } else open();
@@ -152,6 +167,19 @@ export function FileBrowser({ files, folders = [], onOpenFolder, uploadFolderId 
           </>
         )}
       </div>
+      {usedTags.length > 0 && (
+        <div className="flex items-center gap-2 mb-4 overflow-x-auto pb-1 -mx-1 px-1" role="toolbar" aria-label={t('action.tags')} data-testid="tag-chips">
+          <Tag className="size-4 text-faint shrink-0" />
+          <button onClick={() => setTag('')} className={cx('h-8 px-3 rounded-full border text-xs font-semibold whitespace-nowrap transition', !tag ? 'border-brand bg-brand/15 text-brand' : 'border-line text-muted hover:text-fg hover:bg-elevated')}>{t('browser.allTags')}</button>
+          {usedTags.map((tg) => (
+            <button key={tg.id} onClick={() => setTag(tag === tg.id ? '' : tg.id)} aria-pressed={tag === tg.id}
+              className={cx('h-8 px-3 rounded-full border text-xs font-semibold whitespace-nowrap inline-flex items-center gap-1.5 transition', tag === tg.id ? 'text-white' : 'border-line text-muted hover:text-fg hover:bg-elevated')}
+              style={tag === tg.id ? { background: tg.color, borderColor: tg.color } : undefined}>
+              <span className="size-2 rounded-full" style={{ background: tag === tg.id ? '#fff' : tg.color }} />#{tg.name}<span className="opacity-70">{tagCounts.get(tg.id)}</span>
+            </button>
+          ))}
+        </div>
+      )}
       {showFilters && (
         <div className="flex flex-wrap items-center gap-3 mb-4 p-3 rounded-xl border border-line bg-panel anim-in">
           {catOptions.length > 1 && (
@@ -182,6 +210,8 @@ export function FileBrowser({ files, folders = [], onOpenFolder, uploadFolderId 
           {selFiles.length > 0 && <Button size="sm" variant="ghost" icon={<FileOutput className="size-4" />} onClick={() => a.exportFiles(selFiles)}>{t('action.export')}</Button>}
           <Button size="sm" variant="ghost" icon={<FolderInput className="size-4" />} onClick={() => { a.move(selFiles, selFolders); clear(); }}>{t('action.move')}</Button>
           {selFiles.length > 0 && !selFolders.length && <Button size="sm" variant="ghost" icon={<Copy className="size-4" />} onClick={() => { a.copy(selFiles); clear(); }}>{t('action.copy')}</Button>}
+          {selFiles.length > 0 && <Button size="sm" variant="outline" icon={<Tag className="size-4" />} onClick={() => a.tags(selFiles)}>{t('action.tags')}</Button>}
+          <Button size="sm" variant="ghost" icon={<Lock className="size-4" />} onClick={() => a.lock([...selFiles.filter((f) => !f.is_locked).map((item) => ({ kind: 'file' as const, item })), ...selFolders.filter((f) => !f.is_locked).map((item) => ({ kind: 'folder' as const, item }))])}>{t('lock.lock')}</Button>
           {selFiles.length > 0 && (
             <Menu trigger={(open) => <Button size="sm" variant="ghost" icon={<MoreVertical className="size-4" />} onClick={open}>{t('common.more')}</Button>} items={[
               { label: t('action.favorite'), icon: <Star />, onClick: () => a.favorite(selFiles, true) },
@@ -209,10 +239,10 @@ export function FileBrowser({ files, folders = [], onOpenFolder, uploadFolderId 
       ) : view === 'grid' ? (
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-3 sm:gap-4">
           {shownFolders.map((f) => (
-            <div key={f.id} onClick={(e) => onItemClick(e, f.id, () => onOpenFolder?.(f))}
+            <div key={f.id} onClick={(e) => onItemClick(e, f.id, () => openFolder(f))}
               className={cx('group relative rounded-2xl border bg-card p-4 cursor-pointer transition hover:-translate-y-0.5 hover:shadow-xl hover:shadow-black/20 anim-in', sel.has(f.id) ? 'border-brand ring-2 ring-brand/30' : 'border-line hover:border-brand/40')}>
               <div className="flex items-start justify-between">
-                <FolderIcon className="size-10" style={{ color: f.color }} fill={`${f.color}30`} strokeWidth={1.5} />
+                <span className="relative"><FolderIcon className="size-10" style={{ color: f.color }} fill={`${f.color}30`} strokeWidth={1.5} />{(f.locked_effective || f.has_pin) && <span className="absolute -bottom-1 -end-1 scale-75">{lockBadge(f)}</span>}</span>
                 <div className="flex items-center opacity-100 sm:opacity-0 group-hover:opacity-100 transition">
                   <IconButton label={t('common.select')} onClick={(e) => { e.stopPropagation(); toggle(f.id); }}>{sel.has(f.id) ? <CheckSquare className="size-4 text-brand" /> : <Square className="size-4" />}</IconButton>
                   <Menu trigger={(open) => <IconButton label={t('common.more')} onClick={open}><MoreVertical className="size-4" /></IconButton>} items={folderMenu(f)} />
@@ -225,7 +255,7 @@ export function FileBrowser({ files, folders = [], onOpenFolder, uploadFolderId 
           {filtered.map((f, i) => (
             <div key={f.id} onClick={(e) => onItemClick(e, f.id, () => a.openViewer(filtered, i))}
               className={cx('group relative rounded-2xl border bg-card overflow-hidden cursor-pointer transition hover:-translate-y-0.5 hover:shadow-xl hover:shadow-black/20 anim-in', sel.has(f.id) ? 'border-brand ring-2 ring-brand/30' : 'border-line hover:border-brand/40')}>
-              <div className="aspect-[4/3] bg-elevated overflow-hidden"><FileThumb file={f} /></div>
+              <div className="aspect-[4/3] bg-elevated overflow-hidden"><FileThumb file={f} preview /></div>
               <button onClick={(e) => { e.stopPropagation(); toggle(f.id); }} aria-label={t('common.select')}
                 className={cx('absolute top-2 start-2 size-7 rounded-lg flex items-center justify-center backdrop-blur transition', sel.has(f.id) ? 'bg-brand text-white opacity-100' : 'bg-black/50 text-white opacity-100 sm:opacity-0 group-hover:opacity-100')}>
                 {sel.has(f.id) ? <CheckSquare className="size-4" /> : <Square className="size-4" />}
@@ -233,12 +263,22 @@ export function FileBrowser({ files, folders = [], onOpenFolder, uploadFolderId 
               <div className="absolute top-2 end-2 flex gap-1">
                 {f.is_favorite && <span className="size-7 rounded-lg bg-black/50 backdrop-blur flex items-center justify-center"><Star className="size-3.5 text-amber-400 fill-amber-400" /></span>}
                 {f.is_public && <span className="size-7 rounded-lg bg-black/50 backdrop-blur flex items-center justify-center"><Globe className="size-3.5 text-emerald-400" /></span>}
+                {lockBadge(f)}
               </div>
               <div className="p-3 flex items-start gap-2">
                 <div className="flex-1 min-w-0">
                   <p className="text-sm font-semibold truncate" dir="auto" title={f.name}>{f.name}</p>
-                  <p className="text-xs text-faint mt-0.5 flex items-center gap-1.5"><span>{formatBytes(f.size_bytes)}</span>{f.tag_ids.slice(0, 2).map((id) => tagById.get(id)).filter(Boolean).map((tg) => <span key={tg!.id} className="size-2 rounded-full" style={{ background: tg!.color }} title={tg!.name} />)}</p>
+                  <p className="text-xs text-faint mt-0.5">{formatBytes(f.size_bytes)}</p>
+                  {f.tag_ids.length > 0 && (
+                    <div className="mt-1.5 flex flex-wrap gap-1">
+                      {f.tag_ids.slice(0, 3).map((id) => tagById.get(id)).filter(Boolean).map((tg) => (
+                        <button key={tg!.id} onClick={(e) => { e.stopPropagation(); setTag(tg!.id); }} className="max-w-full truncate text-[10px] font-semibold rounded-full px-1.5 py-0.5" style={{ background: `${tg!.color}26`, color: tg!.color }}>#{tg!.name}</button>
+                      ))}
+                      {f.tag_ids.length > 3 && <span className="text-[10px] text-faint">+{f.tag_ids.length - 3}</span>}
+                    </div>
+                  )}
                 </div>
+                <IconButton label={t('action.tags')} onClick={(e) => { e.stopPropagation(); a.tags([f]); }} className="-mt-1"><Tag className="size-4" /></IconButton>
                 <Menu trigger={(open) => <IconButton label={t('common.more')} onClick={open} className="-me-1.5 -mt-1"><MoreVertical className="size-4" /></IconButton>} items={fileMenu(f)} />
               </div>
             </div>
@@ -250,7 +290,7 @@ export function FileBrowser({ files, folders = [], onOpenFolder, uploadFolderId 
             <span /><span>{t('common.name')}</span><span>{t('browser.type')}</span><span>{t('details.size')}</span><span>{t('details.uploaded')}</span><span />
           </div>
           {shownFolders.map((f) => (
-            <div key={f.id} onClick={(e) => onItemClick(e, f.id, () => onOpenFolder?.(f))} className={cx('grid grid-cols-[32px_1fr_40px] md:grid-cols-[32px_1fr_110px_100px_140px_40px] gap-3 items-center px-4 py-2.5 border-b border-line last:border-0 cursor-pointer hover:bg-elevated/60', sel.has(f.id) && 'bg-brand/10')}>
+            <div key={f.id} onClick={(e) => onItemClick(e, f.id, () => openFolder(f))} className={cx('grid grid-cols-[32px_1fr_40px] md:grid-cols-[32px_1fr_110px_100px_140px_40px] gap-3 items-center px-4 py-2.5 border-b border-line last:border-0 cursor-pointer hover:bg-elevated/60', sel.has(f.id) && 'bg-brand/10')}>
               <button onClick={(e) => { e.stopPropagation(); toggle(f.id); }}>{sel.has(f.id) ? <CheckSquare className="size-4 text-brand" /> : <Square className="size-4 text-faint" />}</button>
               <span className="flex items-center gap-3 min-w-0"><FolderIcon className="size-5 shrink-0" style={{ color: f.color }} fill={`${f.color}30`} /><span className="truncate text-sm font-medium" dir="auto">{f.name}</span></span>
               <span className="hidden md:block text-xs text-muted">{t('common.folder')}</span><span className="hidden md:block text-xs text-muted">—</span>
@@ -270,7 +310,7 @@ export function FileBrowser({ files, folders = [], onOpenFolder, uploadFolderId 
                     <span className="flex items-center gap-1.5 text-[11px] text-faint">
                       <span className="md:hidden">{formatBytes(f.size_bytes)}</span>
                       {f.duration_seconds ? <span dir="ltr">{formatDuration(f.duration_seconds)}</span> : null}
-                      {f.is_favorite && <Star className="size-3 text-amber-400 fill-amber-400" />}{f.is_public && <Globe className="size-3 text-emerald-400" />}
+                      {f.is_favorite && <Star className="size-3 text-amber-400 fill-amber-400" />}{f.is_public && <Globe className="size-3 text-emerald-400" />}{(f.locked_effective || f.has_pin) && (f.has_pin || f.pin_required ? <LockKeyhole className="size-3 text-violet-400" /> : <Lock className="size-3 text-sky-400" />)}
                       {f.tag_ids.map((id) => tagById.get(id)).filter(Boolean).map((tg) => <span key={tg!.id} style={{ color: tg!.color }}>#{tg!.name}</span>)}
                     </span>
                   </span>

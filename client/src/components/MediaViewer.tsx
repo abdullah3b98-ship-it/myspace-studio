@@ -4,6 +4,7 @@ import { X, ChevronLeft, ChevronRight, ZoomIn, ZoomOut, RotateCw, Maximize, Mini
 import { IconButton, Button, Menu } from './ui';
 import { usePrefs } from '../lib/i18n';
 import { CATEGORY_META, formatBytes, formatDuration } from '../lib/format';
+import { LoopControl, useRepeat, type RepeatState } from './LoopControl';
 import { get } from '../lib/api';
 import { usePlayer } from '../context/Player';
 import type { FileItem } from '../lib/types';
@@ -144,6 +145,8 @@ function VideoStage({ file, urls, owner }: { file: FileItem; urls: ViewerUrls; o
   const ref = useRef<HTMLVideoElement>(null);
   const [sources, setSources] = useState<{ label: string; src: string }[]>([{ label: t('quality.original'), src: urls.content(file) }]);
   const [src, setSrc] = useState(urls.content(file));
+  const [repeat, setRepeat] = useState<RepeatState>(() => { try { return JSON.parse(localStorage.getItem('ms_video_repeat') || '') as RepeatState; } catch { return { mode: 'once', count: 3 }; } });
+  const resetRepeat = useRepeat(ref, repeat);
   useEffect(() => {
     if (!owner) return;
     get(`/api/files/${file.id}/qualities`).then((q) => {
@@ -163,6 +166,7 @@ function VideoStage({ file, urls, owner }: { file: FileItem; urls: ViewerUrls; o
   return (
     <div className="relative w-full h-full flex items-center justify-center">
       <video ref={ref} src={src} controls autoPlay playsInline className="max-w-full max-h-full" poster={urls.thumb(file) ?? undefined} />
+      <div className="absolute top-3 start-3"><LoopControl dark value={repeat} onChange={(v) => { setRepeat(v); resetRepeat(); localStorage.setItem('ms_video_repeat', JSON.stringify(v)); }} /></div>
       {sources.length > 1 && (
         <div className="absolute top-3 end-3">
           <Menu trigger={(open) => <button onClick={open} className="h-9 px-3 rounded-xl bg-black/60 backdrop-blur text-xs font-semibold flex items-center gap-1.5"><Film className="size-4" />{sources.find((s) => s.src === src)?.label ?? ''}</button>}

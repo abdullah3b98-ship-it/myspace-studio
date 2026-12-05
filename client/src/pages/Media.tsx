@@ -184,7 +184,7 @@ export function PlaylistsManager() {
                 <div key={f.id} className={`flex items-center gap-3 px-4 py-2.5 hover:bg-elevated/60 ${playingNow ? 'bg-brand/10' : ''}`}>
                   <span className="w-6 text-center text-xs text-faint tabular-nums">{i + 1}</span>
                   <button onClick={() => player.playQueue(tracks, i)} className="size-10 rounded-lg overflow-hidden bg-elevated shrink-0 relative group">
-                    <FileThumb file={f} />
+                    <FileThumb file={f} preview />
                     <span className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 flex items-center justify-center"><Play className="size-4 text-white fill-white" /></span>
                   </button>
                   <div className="flex-1 min-w-0"><p className={`text-sm truncate ${playingNow ? 'text-brand font-semibold' : ''}`} dir="auto">{f.name}</p><p className="text-xs text-faint">{formatBytes(f.size_bytes)}</p></div>

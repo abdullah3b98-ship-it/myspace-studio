@@ -5,3 +5,4 @@ dist/
 *.log
 e2e/shots/
 /tmp/
+e2e/shots-v2-local/

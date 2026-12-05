@@ -2,13 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate, Link } from 'react-router-dom';
 import {
   LayoutDashboard, FolderOpen, Image, Film, Music, FileImage, FileText, Star, Share2, DownloadCloud, Trash2, Settings, Menu as MenuIcon, X,
-  Sun, Moon, Languages, LogOut, UserCircle2, UploadCloud, HardDrive,
+  Sun, Moon, Languages, LogOut, UserCircle2, UploadCloud, HardDrive, Lightbulb, Palette, Clapperboard, FileType2, Presentation, Sparkles, LockKeyhole,
 } from 'lucide-react';
 import { useAuth } from '../context/Auth';
 import { useLibrary } from '../context/Library';
 import { useJobs } from '../context/Jobs';
 import { useDownloads } from '../context/Downloads';
 import { useUploads } from '../context/Uploads';
+import { useActions } from '../context/Actions';
 import { usePrefs } from '../lib/i18n';
 import { formatBytes } from '../lib/format';
 import { IconButton, Menu, Progress, cx } from './ui';
@@ -25,6 +26,13 @@ const NAV = [
   { to: '/audio', key: 'nav.audio', icon: Music },
   { to: '/gifs', key: 'nav.gifs', icon: FileImage },
   { to: '/documents', key: 'nav.documents', icon: FileText },
+  { group: 'nav.studioGroup' },
+  { to: '/studio', key: 'nav.studio', icon: Sparkles, end: true },
+  { to: '/ideas', key: 'nav.ideas', icon: Lightbulb },
+  { to: '/studio/image', key: 'nav.imageStudio', icon: Palette },
+  { to: '/studio/video', key: 'nav.videoStudio', icon: Clapperboard },
+  { to: '/studio/docs', key: 'nav.docs', icon: FileType2 },
+  { to: '/studio/slides', key: 'nav.slides', icon: Presentation },
   { sep: true },
   { to: '/favorites', key: 'nav.favorites', icon: Star },
   { to: '/shared', key: 'nav.shared', icon: Share2 },
@@ -38,6 +46,7 @@ export function Layout() {
   const { jobs } = useJobs();
   const dls = useDownloads();
   const uploads = useUploads();
+  const actions = useActions();
   const { t, lang, setLang, theme, setTheme } = usePrefs();
   const { updateProfile } = useAuth();
   const [open, setOpen] = useState(false);
@@ -56,8 +65,10 @@ export function Layout() {
     <div className="flex flex-col h-full">
       <div className="h-16 flex items-center gap-2.5 px-5 shrink-0"><Link to="/dashboard"><Logo /></Link></div>
       <nav className="flex-1 overflow-y-auto px-3 py-2 space-y-0.5">
-        {NAV.map((n, i) => 'sep' in n ? <div key={i} className="my-3 border-t border-line" /> : (
-          <NavLink key={n.to} to={n.to}
+        {NAV.map((n, i) => 'sep' in n ? <div key={i} className="my-3 border-t border-line" /> : 'group' in n ? (
+          <div key={i} className="mt-4 mb-1.5 pt-3 border-t border-line px-3 text-[11px] font-bold uppercase tracking-wider text-faint">{t(n.group)}</div>
+        ) : (
+          <NavLink key={n.to} to={n.to} end={'end' in n}
             className={({ isActive }) => cx('group flex items-center gap-3 h-10 px-3 rounded-xl text-sm font-medium transition-colors', isActive ? 'bg-gradient-to-r from-brand/20 to-brand2/10 text-fg' : 'text-muted hover:text-fg hover:bg-elevated')}>
             {({ isActive }) => (<>
               <n.icon className={cx('size-[18px] transition-colors', isActive ? 'text-brand' : 'group-hover:text-fg')} />
@@ -105,6 +116,7 @@ export function Layout() {
           <Menu trigger={(o) => <button onClick={o} className="ms-1 rounded-full ring-2 ring-transparent hover:ring-brand/50 transition"><Avatar user={user} size={36} /></button>} items={[
             { label: user?.display_name ?? '', icon: <UserCircle2 />, onClick: () => nav(`/u/${user?.username}`) },
             { label: t('nav.settings'), icon: <Settings />, onClick: () => nav('/settings') },
+            { label: t('lock.relockAll'), icon: <LockKeyhole />, onClick: () => actions.forgetPins() },
             { divider: true, label: '', onClick: () => {} },
             { label: t('auth.logout'), icon: <LogOut />, danger: true, onClick: async () => { await logout(); nav('/'); } },
           ]} />

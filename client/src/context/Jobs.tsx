@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { get, post, del } from '../lib/api';
 import type { Job } from '../lib/types';
 import { useAuth } from './Auth';
+import { useLibrary } from './Library';
 import { useToast } from './Toast';
 import { useT } from '../lib/i18n';
 
@@ -16,6 +17,9 @@ export function JobsProvider({ children }: { children: ReactNode }) {
   const toast = useToast();
   const t = useT();
   const [tick, setTick] = useState(0);
+  const lib = useLibrary();
+  const libRefresh = useRef(lib.refresh);
+  libRefresh.current = lib.refresh;
 
   const refresh = useCallback(async () => {
     if (!user) return;
@@ -24,7 +28,7 @@ export function JobsProvider({ children }: { children: ReactNode }) {
       for (const j of r.jobs) {
         const before = prev.current.get(j.id);
         if (before && before !== j.status) {
-          if (j.status === 'completed') { toast(t('jobs.doneToast', { name: j.output_name || '' }), 'success'); listeners.current.forEach((fn) => fn(j)); }
+          if (j.status === 'completed') { toast(t('jobs.doneToast', { name: j.output_name || '' }), 'success'); listeners.current.forEach((fn) => fn(j)); if (j.saved_file_id) libRefresh.current(); }
           if (j.status === 'failed') toast(t('jobs.failedToast', { name: j.output_name || '' }), 'error');
         }
         prev.current.set(j.id, j.status);

@@ -109,7 +109,7 @@ export function Dashboard() {
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               {recent.map((f, i) => (
                 <button key={f.id} onClick={() => a.openViewer(recent, i)} className="text-start rounded-xl border border-line overflow-hidden hover:border-brand/50 transition group">
-                  <div className="aspect-[4/3] bg-elevated"><FileThumb file={f} /></div>
+                  <div className="aspect-[4/3] bg-elevated"><FileThumb file={f} preview /></div>
                   <div className="p-2.5"><p className="text-xs font-semibold truncate" dir="auto">{f.name}</p><p className="text-[11px] text-faint">{formatBytes(f.size_bytes)}</p></div>
                 </button>
               ))}

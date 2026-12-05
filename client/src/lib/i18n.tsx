@@ -1,5 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { DICT } from './dict';
+import { DICT as DICT1 } from './dict';
+import { DICT2 } from './dict2';
+
+const DICT = { ...DICT1, ...DICT2 };
 
 export type Lang = 'ar' | 'en';
 export type Theme = 'dark' | 'light';
