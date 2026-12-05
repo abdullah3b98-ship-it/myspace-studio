@@ -1,0 +1,119 @@
+{
+  "base": "https://myspace-studio.onrender.com",
+  "results": [
+    [
+      "✔",
+      "sign up",
+      2156
+    ],
+    [
+      "✔",
+      "upload video, image, gif, audio",
+      5721
+    ],
+    [
+      "✔",
+      "tags: card tag button, chips filter, bulk Tags button",
+      3816
+    ],
+    [
+      "✔",
+      "hover previews: inline muted video + image popover",
+      2909
+    ],
+    [
+      "✔",
+      "lock with PIN → 423, PIN prompt, unlock",
+      6098
+    ],
+    [
+      "✔",
+      "custom quality: 640x360 CRF + saved",
+      12177
+    ],
+    [
+      "✔",
+      "video loop toggle in viewer",
+      464
+    ],
+    [
+      "✔",
+      "ideas: create, checklist, tag, convert to slides",
+      2667
+    ],
+    [
+      "✔",
+      "slides: add on-click looping video, presenter starts on click and loops",
+      8055
+    ],
+    [
+      "✔",
+      "slides exports: PPTX + PDF download, MP4 saved to My Files",
+      82530
+    ],
+    [
+      "✔",
+      "docs: template, type, insert image, DOCX + PDF + save",
+      8241
+    ],
+    [
+      "✔",
+      "image studio: edit photo, filter, text, save to My Files",
+      2673
+    ],
+    [
+      "✔",
+      "video editor: trim, text, render (saved)",
+      26374
+    ],
+    [
+      "✔",
+      "studio hub in English + light theme, mobile files",
+      5616
+    ],
+    [
+      "✔",
+      "delete test account",
+      1349
+    ]
+  ],
+  "facts": {
+    "storage": {
+      "used": 0,
+      "quota": 524288000,
+      "remaining": 524288000
+    },
+    "lock": {
+      "contentWithoutPin": 423,
+      "renameLocked": 423
+    },
+    "customQuality": {
+      "name": "clip-720p (640x360 crf23).mp4",
+      "size": 162538
+    },
+    "presenterLoop": {
+      "paused": false,
+      "t": 1.390462
+    },
+    "slides": {
+      "pptx": 2602666,
+      "pdf": 140017,
+      "mp4": 800065
+    },
+    "docs": {
+      "docx": 75872,
+      "pdf": 181657,
+      "saved": "مستند بدون عنوان.docx"
+    },
+    "image": {
+      "name": "fractal-edited.png",
+      "w": 1024,
+      "h": 640
+    },
+    "videoEdit": {
+      "name": "clip-720p (edited).mp4",
+      "size": 2142421
+    }
+  },
+  "errors": []
+}

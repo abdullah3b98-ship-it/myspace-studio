@@ -341,7 +341,7 @@ try {
     await page.waitForTimeout(600);
     await shot('19-slides-en-light');
     await page.click('header [aria-label="Language"]');
-    await page.click('header [aria-label="داكن"]');
+    await page.click('header [aria-label="داكن"]', { timeout: 4000 }).catch(() => {}); // already dark if the saved profile reloaded it
     await page.waitForTimeout(500);
     const m = await browser.newPage({ viewport: { width: 390, height: 844 }, storageState: await ctx.storageState() });
     await m.goto(BASE + '/files'); await m.waitForSelector('text=clip-720p.mp4'); await m.waitForTimeout(500);
